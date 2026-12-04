@@ -5,15 +5,20 @@ Since MediaWiki 1.41 a row holds ``el_id``, ``el_from`` (the page id), ``el_to_d
 ``el_to_path`` (the path, query and fragment). For example ``https://com.example.www.`` and
 ``/a?b=1`` give ``https://www.example.com/a?b=1``.
 
-The streaming filter reads the gzip file once, line by line, and parses only the lines in which
-a cheap byte pattern finds a tag. It never stores the whole file.
+The streaming filter reads the gzip file once and parses only the rows in which a cheap byte
+search finds a tag. It never stores the whole file. ``filter_gzip`` goes line by line;
+``filter_blocks`` works on blocks of about a megabyte, finds the candidates with a plain byte
+search, parses only the row around each one, and computes the file's SHA-1 on the way: it gives
+the same rows and counts, several times faster.
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import re
 import time
+import zlib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import IO
@@ -123,6 +128,9 @@ class FilterStats:
     uncompressed_bytes: int = 0
     seconds: float = 0.0
     columns: tuple[str, ...] = ()
+    sha1: str = ""
+    dump_completed: str = ""
+    fallbacks: int = 0
 
 
 def count_rows(line: bytes) -> int:
@@ -170,4 +178,122 @@ def filter_gzip(fileobj: IO[bytes], stats: FilterStats) -> Iterator[tuple[Row, l
     start = time.monotonic()
     with gzip.GzipFile(fileobj=fileobj) as gz:
         yield from filter_lines(gz, stats)
+    stats.seconds = time.monotonic() - start
+
+
+#: Decompressed bytes handled at a time by ``filter_blocks``.
+BLOCK = 1 << 20
+_NEEDLE = b"utm_source"
+#: The same test as ``patterns.PREFILTER``, on lower-cased bytes, anchored at ``utm_source``.
+_VALUE_AT = re.compile(
+    rb"utm_source(?:=|%3d)(?:"
+    + b"|".join(re.escape(t.value.lower().encode()) for t in patterns.ALL)
+    + rb")"
+)
+_COMPLETED = re.compile(rb"-- Dump completed on (\d{4}-\d\d-\d\d)\s+(\d{1,2}):(\d\d):(\d\d)")
+
+
+def _row_at(buf: bytes, line_start: int, pos: int, stats: FilterStats) -> re.Match | None:
+    """The row tuple of ``buf`` that holds byte ``pos`` (in the line starting at line_start)."""
+    head = buf.find(b"VALUES (", line_start, pos)
+    floor = head + 7 if head != -1 else line_start
+    cut = pos
+    for _ in range(8):
+        j = buf.rfind(b"),(", floor, cut)
+        start = j + 2 if j != -1 else floor
+        m = _TUPLE.match(buf, start)
+        if m and m.end() > pos:
+            return m
+        if j == -1:
+            break
+        cut = j  # the "),(" was inside a string: look further back
+    stats.fallbacks += 1
+    end = buf.find(b"\n", pos)
+    for m in _TUPLE.finditer(buf, line_start, end if end != -1 else len(buf)):
+        if m.start() <= pos < m.end():
+            return m
+    return None
+
+
+def _scan(
+    buf: bytes, stats: FilterStats, header: bytearray | None = None
+) -> Iterator[tuple[Row, list[patterns.Match]]]:
+    """Rows of a block of whole lines whose URL carries a tag; counts go to ``stats``.
+
+    ``header`` gathers the first bytes of the file until the column names are found.
+    """
+    stats.uncompressed_bytes += len(buf)
+    stats.lines += buf.count(b"\n")
+    stats.insert_lines += buf.count(b"\nINSERT INTO") + buf.startswith(b"INSERT INTO")
+    stats.rows_total += (
+        buf.count(b"),(") + buf.count(b"\n(") + buf.startswith(b"(") + buf.count(b"VALUES (")
+    )
+    if not stats.columns and header is not None and len(header) < 200_000:
+        header += buf[: 200_000 - len(header)]
+        cols = columns(bytes(header))
+        if cols:
+            stats.columns = tuple(cols)
+    if b"-- Dump completed on" in buf:
+        m = _COMPLETED.search(buf)
+        if m:
+            day, hh, mm, ss = (g.decode() for g in m.groups())
+            stats.dump_completed = f"{day} {int(hh):02d}:{mm}:{ss}"
+    low = buf.lower()
+    pos = low.find(_NEEDLE)
+    last_end = -1
+    while pos != -1:
+        if pos >= last_end and _VALUE_AT.match(low, pos):
+            line_start = buf.rfind(b"\n", 0, pos) + 1
+            m = _row_at(buf, line_start, pos, stats)
+            if m is not None and m.start() >= last_end:
+                last_end = m.end()
+                stats.candidate_lines += 1
+                row = Row(
+                    int(m.group(1)), int(m.group(2)), _decode(m.group(3)), _decode(m.group(4))
+                )
+                if patterns.PREFILTER.search(row.path.encode("utf-8", "replace")):
+                    found = patterns.find(row.url)
+                    if found:
+                        stats.matched_rows += 1
+                        yield row, found
+        pos = low.find(_NEEDLE, pos + 1)
+
+
+def filter_blocks(
+    fileobj: IO[bytes], stats: FilterStats, block: int = BLOCK
+) -> Iterator[tuple[Row, list[patterns.Match]]]:
+    """Decompress a gzip stream in blocks and keep the tagged rows; SHA-1 of the gzip bytes.
+
+    Reads every gzip member (a file may hold several). ``stats`` gains the counts, the
+    columns, the SHA-1, the "Dump completed" time and the timing.
+    """
+    start = time.monotonic()
+    sha = hashlib.sha1()
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    carry = b""
+    header = bytearray()
+    while True:
+        comp = fileobj.read(block)
+        if not comp:
+            break
+        sha.update(comp)
+        stats.compressed_bytes += len(comp)
+        data = dec.decompress(comp)
+        while dec.eof and dec.unused_data:  # another gzip member follows
+            rest = dec.unused_data
+            dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            data += dec.decompress(rest)
+        buf = carry + data
+        cut = buf.rfind(b"\n")
+        if cut == -1:
+            carry = buf
+            continue
+        carry = buf[cut + 1 :]
+        yield from _scan(buf[: cut + 1], stats, header)
+    tail = carry + dec.flush()
+    if tail:
+        yield from _scan(tail if tail.endswith(b"\n") else tail + b"\n", stats, header)
+        stats.uncompressed_bytes -= 0 if tail.endswith(b"\n") else 1
+        stats.lines -= 0 if tail.endswith(b"\n") else 1
+    stats.sha1 = sha.hexdigest()
     stats.seconds = time.monotonic() - start
