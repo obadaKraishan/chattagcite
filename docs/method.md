@@ -1,7 +1,6 @@
-# Method (draft)
+# Method
 
-Status: draft for review; the numbers come from a first measurement on 4 December 2026.
-Nothing is released yet.
+Status: the method of the first backfill (December 2026). Nothing is released yet.
 
 > A tracking tag shows that a link passed through a chatbot's interface. It does not show who
 > added the link, or that any text was written by AI.
@@ -13,10 +12,11 @@ with or endorsed by the Wikimedia Foundation or any AI company.
 ## 1. What is counted
 
 A *tagged link* is a row of an edition's `externallinks` table whose URL carries one of the
-tags in [patterns](patterns.md): `utm_source=chatgpt.com` or `utm_source=openai` (ChatGPT) or
-`utm_source=copilot.com` (Copilot), in any letter case, after `?`, `&` or `;`, or
-percent-encoded inside another URL. Probes for other chatbots are counted in the 20 largest
-editions only.
+tags in [patterns](patterns.md): `utm_source=chatgpt.com` or `utm_source=openai` (ChatGPT),
+`utm_source=copilot.com` (Copilot), and the probes (`utm_source=perplexity`,
+`utm_source=gemini` and others), in any letter case, after `?`, `&`, `;` or `#`, or
+percent-encoded inside another URL. Every tag is looked for in every edition; the release
+decides which tags it carries.
 
 The `externallinks` table lists the external links of each page as MediaWiki rendered it:
 links written in the page and links that templates add. Text inside comments or `<nowiki>` is
@@ -24,99 +24,112 @@ not rendered and is not in the table.
 
 ## 2. The snapshots
 
-Each month, Wikimedia publishes every edition's `externallinks` table as
-`<wiki>-<YYYYMMDD>-externallinks.sql.gz` on dumps.wikimedia.org (the run of the 1st). For each
-edition the file is streamed once: downloaded, decompressed and filtered on the fly, with
-nothing kept but the tagged rows. A cheap byte pattern picks the few lines that can hold a tag;
-only those are parsed. The URL is rebuilt from `el_to_domain_index` (the protocol and the host
-with its labels reversed, ending in a dot, then the port) and `el_to_path`.
+Wikimedia publishes every edition's `externallinks` table once a month, on the 1st, as
+`<wiki>-<YYYYMMDD>-externallinks.sql.gz` on dumps.wikimedia.org, and keeps 7 runs for English,
+8 for the 12 big editions and 10 for the others. The backfill took every run still online in
+December 2026: from March 2026 for the smaller editions, May 2026 for the 12 big ones and June
+2026 for English, at most 158.1 GB for 3,596 files of 364 editions. Older runs leave the server
+from about 1 January 2027 and no mirror keeps them, so the ledger starts there.
 
-Two file layouts exist: the runs up to November 2026 put many rows on each `INSERT` line; the
-runs of December 2026 on put one row per line. The parser reads both and checks the column
-names in each file's `CREATE TABLE` statement.
+Each file is streamed once: downloaded, decompressed and filtered on the fly, with nothing kept
+but the tagged rows. The filter works on blocks of about a megabyte: a plain byte search finds
+`utm_source`, a short pattern checks the value, and only the row around each hit is parsed. The
+URL is rebuilt from `el_to_domain_index` (the protocol and the host with its labels reversed,
+ending in a dot, then the port) and `el_to_path`. On six test files the block filter gives the
+same rows and counts as a line-by-line reader, about 2.5 times faster (50 to 57 MB/s of
+compressed file on a laptop), so the network sets the pace.
 
-Page ids are mapped to namespaces and titles through the Action API (50 ids per call), for the
-tagged rows only. Titles of user pages are dropped.
+Two file layouts exist: up to November 2026 a dump puts many rows on each `INSERT` line; from
+December 2026 it puts one row per line. The parser reads both, checks the column names in each
+file's `CREATE TABLE` statement, and refuses a file whose columns differ.
 
-The run's status file gives each file's size and SHA-1; the stream's SHA-1 is checked against
-it.
+Every file is checked: its SHA-1, computed on the stream, and its size must match the run's
+status file (`dumpstatus.json`), or nothing is written. The tagged rows of each file are
+written once, read-only, with a manifest line (file, SHA-1, bytes, rows read, tagged rows, the
+dump's completion time). The manifest is also the job's progress file, so a stopped job
+resumes where it stopped.
 
-### Measured on 4 December 2026
+**Where it ran.** dumps.wikimedia.org serves one connection at about 5 MB/s, wherever the
+client is: 5.09 MB/s to a laptop in the United States and 4.98 MB/s to a GitHub Actions runner
+(one 1.03 GB file). The server allows three connections per address; the backfill used at most
+two, on one laptop, so the whole stream took several hours.
 
-| | Frisian (`fywiki`) | Kyrgyz (`kywiki`) | Slovenian (`slwiki`) |
-|---|---|---|---|
-| file, 1 Dec 2026 | 2.4 MB | 4.0 MB | 43.8 MB |
-| external links in the table | 100,723 | 229,733 | 1,995,638 |
-| tagged links, 1 Dec 2026 | 79 | 176 | 139 |
-| tagged links, 1 Mar 2026 | 62 | 23 | 112 |
-| pages with a tagged link, 1 Dec (all namespaces) | 65 | 73 | 65 |
-| articles with `utm_source=chatgpt.com`: dump 1 Dec / search 4 Dec | 64 / 65 | 67 / 72 | 23 / 22 |
-| articles with `utm_source=copilot.com`: dump 1 Dec / search 4 Dec | 1 / 1 | 0 / 0 | 35 / 35 |
-
-Reading speeds: 20 to 23 MB/s of compressed file from local disk (decompress and filter), and
-5.1 MB/s when the same file is streamed from dumps.wikimedia.org over one connection (4.8 MB/s
-for a plain download). The network sets the pace.
+Page ids are mapped to their current namespace and title through the Action API (50 ids per
+call), for the tagged rows only. A page that no longer exists keeps its id with the namespace
+unknown. A user page's title is a username, so the rows of namespaces 2 and 3 are counted and
+never listed.
 
 ## 3. Dates
 
 A link that first appears in snapshot *t* was added after the table dump of snapshot *t − 1*
 completed and before that of *t* completed. A link last seen in *t* was removed between the
 dumps of *t* and *t + 1*. The completion time is the file's last line (`-- Dump completed on
-...`).
+...`). A link present in an edition's first snapshot was added earlier and survived to it
+(`in_first_snapshot`).
 
-The history narrows both bounds to a revision. Among the page's revisions inside the window,
-the search looks for the change from absent to present: it fetches the text of up to eight
-revisions per call, tests each for the link in memory, and narrows the window until one
-revision remains (a nine-way search). The text is never written anywhere. What is kept: the
-revision id, its time, its size change and its edit tags. Removals are found the same way, and
-the texts just before and after the removing revision decide the removal type (see
-[schema](schema.md)).
+The history narrows both bounds to a revision (next version). Among the page's revisions inside
+the window, a search looks for the change from absent to present: it fetches the text of up to
+eight revisions per call, tests each for the link in memory, and narrows the window until one
+revision remains (a nine-way search). The text is never written anywhere. On a first sample of
+50 links it took 2.2 calls per link.
 
-On a sample of 50 tagged links (17 Frisian, 17 Kyrgyz, 16 Slovenian):
+## 4. English additions since March 2025: edit filter 1346
 
-- 48 adding revisions found, 15 of them the page's first revision (the page was created with
-  the link); 2 links were on pages deleted between March and December;
-- 111 calls in all, 2.2 per link; the median window held 3 revisions;
-- the adding edits carried the tags `wikieditor` (28), `visualeditor` (18),
-  `editcheck-newreference` (12) and, on 2 edits, `editcheck-llm-paste`;
-- 1 link was removed after the December dump (a citation removed).
+The snapshots start in June 2026 for English. Before that, English Wikipedia's edit filter 1346
+("Possible AI-sourced citations") is the record: since 1 March 2025 it has looked at every edit
+for links carrying `utm_source=chatgpt.com`, with values added later (Copilot's on 13 January
+2026, Gemini's on 23 October 2026).
 
-A link that is removed and added again appears as two lives of the same `link_id`; the search
-assumes one change inside each window and reports where it cannot find one.
-
-## 4. Readers
-
-The Analytics API (Pageviews, CC0) gives daily user views per article: one call returns every
-day of a range. A test on 20 tagged articles, from each link's appearance to 3 December 2026,
-took 20 calls and returned 3,201 days of data (median 49 views per article, 0.47 a day).
-Calls stay at most 60 a minute.
+- **Until 19 July 2025 the filter only logged its hits**; from 20 July 2025 it also tags the
+  revision "possible AI-generated citations" (tag id 713 in the `change_tag_def` table). The
+  `change_tag` dump therefore reaches back only to July 2025. The filter's public log reaches
+  back to March 2025 and gives, for each hit, the revision it saved (if any), its time and the
+  filter's action. Only the ids, times, actions and results of the log are read.
+- Every revision from either source is compared with its parent revision once
+  (`action=compare`, never asking for the user or the edit summary). The diff is read in
+  memory: the tagged URLs on each side are counted, and a link counts as added when the
+  revision's side holds it more often than the parent's. A page creation is compared with an
+  empty page.
+- The filter's hits and the tagged revisions differ, and the log explains why. Of the filter's
+  15,806 hits on 4 December 2026, the public log shows 15,764: 3,303 from the months when it only
+  logged, 1,140 later hits on edits that were never saved (the filter only tags, so another
+  check stopped them), and 11,321 saved, tagged edits, against the tag's 11,301 rows in the
+  dump (deleted and hidden revisions account for the rest).
 
 ## 5. The search cross-check
 
 CirrusSearch's `insource:"utm_source=chatgpt.com"` phrase query, in the article namespace,
-gives the number of articles whose source holds a tag, as the search index sees it. It is
-used each month as a cross-check of the dump counts, not as the ledger: it counts articles,
-not links; it has no dates; and it sees text that is not rendered (comments) while missing
-links added by templates.
+gives the number of articles whose source holds a tag, as the search index sees it. It is used
+each month as a cross-check of the dump counts, not as the ledger: it counts articles, not
+links; it has no dates; and it sees text that is not rendered (comments, `nowiki`) while missing
+links that templates add.
 
 ## 6. The natural experiment
 
 On 20 March 2026 English Wikipedia's guideline "Writing articles with large language models"
 changed from "Large language models should not be used to generate new Wikipedia articles from
 scratch" to "the use of LLMs to generate or rewrite article content is prohibited" (revision
-1344380493). The outcome: tagged links added per month in English, per million external links
-in the table and per thousand edits, before and after the change, with the other large
-editions as comparisons (a difference in differences, edition by month). Threats: changes in
-the chatbots' own tagging, edit filters and bots that strip tags, the spread of chatbot search
-itself, and Edit Check's paste detection. An unbiased "before" needs snapshots from before
-March 2026; dumps.wikimedia.org keeps English runs from June 2026 only, so the earlier months
-must come from mirrors (see [sources](sources.md)).
+1344380493). The English series is the tagged links added per month from the filter-1346 route,
+from March 2025; the comparison series are the new tagged links per month in editions without
+such a guideline, from their snapshots (March 2026 on). Threats: the chatbots' own changes of
+tagging (dated in the `regimes` table), the filter's own changes (log-only until 19 July 2025;
+Copilot's tag added 13 January 2026; Gemini's 23 October 2026), deletions and hidden revisions,
+the spread of chatbot search itself, and Edit Check's paste detection.
 
-## 7. Limits
+## 7. Other editions' rules
 
-- A tag is a trace of the interface a link passed through, not of who added it or how the
-  text was written.
+Some editions mark these links. Russian Wikipedia's edit filter 187 ("ИИ-текст", "AI text")
+has tagged edits whose links carry `utm_source=chatgpt.com`, `openai`, `copilot.com` or
+`perplexity` since 9 April 2026, about 400 a month; no spam-list rule of Russian Wikipedia or
+Meta blocks the tags. German Wikipedia's filter 453 matches `source=openai`.
+
+## 8. Limits
+
+- A tag is a trace of the interface a link passed through, not of who added it or how the text
+  was written.
 - Links without a tag that also came from a chatbot are invisible to this method; links whose
   tag was stripped before saving are too.
 - The snapshots miss links added and removed between two dumps.
+- Namespaces and titles are the pages' current ones, not those at the snapshot.
 - Search counts lag edits by minutes to hours, and count rendered and unrendered source alike.
+- The filter route sees what the filter matched, as its pattern stood at the time.
