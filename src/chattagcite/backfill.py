@@ -420,7 +420,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "plan":
         index = json.loads(Path(args.index).read_text(encoding="utf-8"))
         interval = 60.0 / args.per_minute if args.per_minute else 0.35
-        client = Client(args.log, min_interval=interval, limits=Limits(max_calls=1000))
+        client = Client(
+            args.log, min_interval=interval, limits=Limits(max_calls=1000), since=now_utc()
+        )
         new = make_plan(client, wikipedias(args.editions, index), index, Path(args.out))
         print(f"{new} lines added to {args.out}")
     elif args.cmd == "stream":

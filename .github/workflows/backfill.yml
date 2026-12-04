@@ -1,0 +1,67 @@
+name: Backfill
+
+# Streams the externallinks files of the given runs from dumps.wikimedia.org, keeping only the
+# tagged rows, and uploads them as a private artifact (kept 7 days). Started by hand only.
+#
+# One run date per job and at most two jobs at a time, each with one connection: never more
+# than two connections to dumps.wikimedia.org (the server allows three per address).
+# Every action is pinned to a full commit SHA; the comment gives the exact version.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 'Run dates as a JSON list, oldest first, e.g. ["20260301", "20260401"]'
+        required: true
+      wikis:
+        description: "Database names joined by commas (wikis without a run are skipped)"
+        required: true
+      max_gb:
+        description: "Most gigabytes one job may stream"
+        required: false
+        default: "25"
+
+permissions:
+  contents: read
+
+jobs:
+  stream:
+    name: Run ${{ matrix.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        run: ${{ fromJSON(inputs.runs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the project
+        run: uv sync --locked --no-dev
+
+      - name: Stream and filter
+        env:
+          RUN: ${{ matrix.run }}
+          WIKIS: ${{ inputs.wikis }}
+          MAX_GB: ${{ inputs.max_gb }}
+        run: >-
+          uv run --no-sync python -m chattagcite.backfill stream
+          --run "$RUN" --wikis "$WIKIS" --out out --log "out/usage_log-$RUN.csv"
+          --workers 1 --max-gb "$MAX_GB"
+
+      - name: Upload the tagged rows
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backfill-${{ matrix.run }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
