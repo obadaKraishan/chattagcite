@@ -1,0 +1,24 @@
+# DRAFT: nothing has been released yet. The version, date and DOI are filled in at release.
+cff-version: 1.2.0
+message: "If you use ChatTagCite, please cite it as below."
+type: software
+title: "ChatTagCite: a monthly ledger of Wikipedia citations whose links carry a chatbot's tracking tag"
+abstract: >-
+  ChatTagCite records Wikipedia citations whose links carry a chatbot's tracking tag
+  (utm_source=chatgpt.com, utm_source=openai or utm_source=copilot.com), across language
+  editions and month by month: when each link appeared, when and how it was removed, the site it
+  points to, and how many people read the article in the meantime. A tag shows that a link
+  passed through a chatbot's interface; it does not show who added the link.
+authors:
+  - family-names: Kraishan
+    given-names: Obada
+    affiliation: "College of Media and Communication, Texas Tech University"
+    orcid: "https://orcid.org/0009-0007-7180-8620"
+license: Apache-2.0
+repository-code: "https://github.com/obadaKraishan/chattagcite"
+keywords:
+  - Wikipedia
+  - citations
+  - chatbots
+  - link tracking
+  - computational social science
