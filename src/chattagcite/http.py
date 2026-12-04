@@ -4,17 +4,41 @@ Every request:
 
 - carries the project's User-Agent, whose contact is a URL, never an email address;
 - waits for the previous one to finish: a file lock makes requests sequential across every
-  process of this project on the machine, not only within one;
+  process on the machine that uses the same lock file, not only within one;
 - sends ``maxlag`` to the MediaWiki Action API and waits when the servers are lagged;
 - backs off on HTTP 429 and 5xx, honouring ``Retry-After``; an HTTP 403 stops the source;
-- keeps any two requests at least ``MIN_INTERVAL`` seconds apart, across processes, waits
-  ``SLOW_WAIT`` seconds after a slow Action API call, and keeps Analytics (page views) calls at
-  least ``ANALYTICS_INTERVAL`` seconds apart;
+- keeps any two requests at least ``min_interval`` seconds apart (``MIN_INTERVAL`` by
+  default), across processes, waits ``SLOW_WAIT`` seconds after a slow Action API call, and
+  keeps Analytics (page views) calls at least ``ANALYTICS_INTERVAL`` seconds apart;
 - counts against the session budget (calls, bytes, and the size of one file), read back from
   the usage log so that separate processes share it;
 - adds one line to the usage log: time, method, host, path, status, bytes and kind.
 
 The log never holds a response body, and the client never asks for user names or ids.
+
+The shared lock
+---------------
+Every Wikimedia client on one machine can share one lock file, so that together they stay one
+request at a time and inside Wikimedia's rate limits. The file is the value of the environment
+variable ``WIKIMEDIA_LOCK_FILE`` when it is set, and otherwise (see ``default_lock_file``):
+
+- macOS: ``~/Library/Caches/wikimedia-clients/request.lock``;
+- elsewhere: ``$XDG_CACHE_HOME/wikimedia-clients/request.lock``, or
+  ``~/.cache/wikimedia-clients/request.lock`` when ``XDG_CACHE_HOME`` is not set.
+
+The protocol, for any client that wants to share it:
+
+1. open the file (create it if missing) and take an exclusive ``flock`` on it;
+2. read the file: one number, the Unix time (seconds, UTC) before which no request may start
+   (empty or unreadable means 0); sleep until then;
+3. send the request and read the answer, still holding the lock;
+4. write the time before which the next request may not start (at least the start of this
+   request plus the client's own interval), then release the lock.
+
+A download from dumps.wikimedia.org is the one exception to step 3: it takes the lock only to
+start, and reads the body after releasing it. While it runs it holds one of two *dump slots*
+(``dumps-slot-0.lock`` and ``dumps-slot-1.lock``, in the same folder as the lock), so that at
+most two downloads run at once (the server allows three connections per address).
 """
 
 from __future__ import annotations
@@ -31,9 +55,11 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from datetime import time as dtime
 from pathlib import Path
 from typing import IO, Any
 from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo
 
 from chattagcite import __version__
 
@@ -55,6 +81,18 @@ MIN_INTERVAL = 0.35
 #: before the next request (the Robot policy's rule for expensive calls).
 SLOW_SECONDS = 1.0
 SLOW_WAIT = 5.0
+#: The environment variable that names the shared lock file.
+LOCK_ENV = "WIKIMEDIA_LOCK_FILE"
+#: The folder, inside the user's cache folder, of the default lock file.
+LOCK_DIR = "wikimedia-clients"
+LOCK_NAME = "request.lock"
+#: Downloads from dumps.wikimedia.org that may run at once (the server allows three per IP).
+DUMP_SLOTS = 2
+#: No API batch in this window: another project's weekly job calls Wikimedia then.
+QUIET_ZONE = "America/Chicago"
+QUIET_WEEKDAY = 0  # Monday
+QUIET_START = dtime(10, 30)
+QUIET_END = dtime(13, 0)
 
 
 class SourceBlocked(RuntimeError):
@@ -63,6 +101,38 @@ class SourceBlocked(RuntimeError):
 
 class BudgetExceeded(RuntimeError):
     """The next request, or the next bytes, would go over the session budget."""
+
+
+class ApiError(RuntimeError):
+    """The Action API answered with an error; ``code`` is its error code."""
+
+    def __init__(self, host: str, code: str) -> None:
+        super().__init__(f"{host} answered with an error: {code}")
+        self.host = host
+        self.code = code
+
+
+def default_lock_file(environ: dict[str, str] | None = None, platform: str | None = None) -> Path:
+    """The shared lock file: ``$WIKIMEDIA_LOCK_FILE``, or one in the user's cache folder."""
+    env = os.environ if environ is None else environ
+    if env.get(LOCK_ENV):
+        return Path(env[LOCK_ENV]).expanduser()
+    plat = sys.platform if platform is None else platform
+    if plat == "darwin":
+        cache = Path.home() / "Library" / "Caches"
+    elif env.get("XDG_CACHE_HOME"):
+        cache = Path(env["XDG_CACHE_HOME"]).expanduser()
+    else:
+        cache = Path.home() / ".cache"
+    return cache / LOCK_DIR / LOCK_NAME
+
+
+def quiet_until(now: datetime) -> datetime | None:
+    """The end of the quiet window (Mondays 10:30 to 13:00 Central) if ``now`` is inside it."""
+    local = now.astimezone(ZoneInfo(QUIET_ZONE))
+    if local.weekday() == QUIET_WEEKDAY and QUIET_START <= local.time() < QUIET_END:
+        return local.replace(hour=QUIET_END.hour, minute=QUIET_END.minute, second=0, microsecond=0)
+    return None
 
 
 def user_agent() -> str:
@@ -96,6 +166,8 @@ class Limits:
     max_calls: int = 2000
     max_bytes: int = 500_000_000
     max_file_bytes: int = 300_000_000
+    #: Count only these kinds of request (``action``, ``dumps``...); None counts every kind.
+    kinds: tuple[str, ...] | None = None
 
 
 class UsageLog:
@@ -116,14 +188,14 @@ class UsageLog:
             kind = kind_of(parts.netloc, parts.path)
             writer.writerow([when, method, parts.netloc, path, status, nbytes, kind])
 
-    def totals(self, since: str = "") -> tuple[int, int]:
-        """Calls and bytes logged at or after ``since`` (an ISO time in UTC)."""
+    def totals(self, since: str = "", kinds: tuple[str, ...] | None = None) -> tuple[int, int]:
+        """Calls and bytes logged at or after ``since`` (an ISO time in UTC), of ``kinds``."""
         if not self.path.exists():
             return 0, 0
         calls = nbytes = 0
         with self.path.open(newline="", encoding="utf-8") as fh:
             for row in csv.DictReader(fh):
-                if row["time"] >= since:
+                if row["time"] >= since and (kinds is None or row["kind"] in kinds):
                     calls += 1
                     nbytes += int(row["bytes"] or 0)
         return calls, nbytes
@@ -167,6 +239,53 @@ class RequestLock:
         fh.flush()
 
 
+class DumpSlots:
+    """At most ``n`` downloads at once, across processes: one ``flock`` file per slot."""
+
+    def __init__(
+        self,
+        folder: Path | str,
+        n: int = DUMP_SLOTS,
+        sleep: Callable[[float], None] = time.sleep,
+        poll: float = 2.0,
+    ) -> None:
+        self.folder = Path(folder)
+        self.n = n
+        self.sleep = sleep
+        self.poll = poll
+
+    def path(self, i: int) -> Path:
+        return self.folder / f"dumps-slot-{i}.lock"
+
+    def try_take(self) -> tuple[int, IO[str]] | None:
+        """Take a free slot without waiting: (slot, open file), or None when all are busy."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        for i in range(self.n):
+            fh = self.path(i).open("a+")
+            if fcntl is None:  # pragma: no cover
+                return i, fh
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                fh.close()
+                continue
+            return i, fh
+        return None
+
+    @contextlib.contextmanager
+    def held(self) -> Iterator[int]:
+        """Wait for a free slot and hold it."""
+        while (got := self.try_take()) is None:
+            self.sleep(self.poll)
+        i, fh = got
+        try:
+            yield i
+        finally:
+            if fcntl is not None:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+            fh.close()
+
+
 class _Counting:
     """Wrap a response and count the bytes read from the wire."""
 
@@ -206,10 +325,15 @@ class Client:
         max_retries: int = 5,
         base_delay: float = 2.0,
         timeout: float = 60.0,
+        min_interval: float = MIN_INTERVAL,
+        respect_quiet: bool = False,
     ) -> None:
         self.log = UsageLog(log_path)
-        lock = lock_path if lock_path is not None else Path(log_path).with_name(".request.lock")
+        lock = Path(lock_path) if lock_path is not None else default_lock_file()
         self.lock = RequestLock(lock)
+        self.slots = DumpSlots(lock.parent, sleep=sleep)
+        self.min_interval = max(min_interval, MIN_INTERVAL)
+        self.respect_quiet = respect_quiet
         self.limits = limits or Limits()
         self.since = since if since is not None else os.environ.get("CHATTAGCITE_SINCE", "")
         self.opener = opener
@@ -225,7 +349,7 @@ class Client:
     # -- budget ---------------------------------------------------------------------------
 
     def used(self) -> tuple[int, int]:
-        return self.log.totals(self.since)
+        return self.log.totals(self.since, self.limits.kinds)
 
     def _check_call(self) -> None:
         calls, nbytes = self.used()
@@ -254,6 +378,15 @@ class Client:
         headers = {"User-Agent": user_agent(), "Accept-Encoding": encoding}
         return urllib.request.Request(url, method=method, headers=headers)
 
+    def _quiet(self, kind: str) -> None:
+        """Sleep through the quiet window, for API calls of a batch that respects it."""
+        if not self.respect_quiet or kind not in ("action", "analytics"):
+            return
+        now = datetime.fromtimestamp(self.wall(), tz=timezone.utc)
+        end = quiet_until(now)
+        if end is not None:
+            self.sleep((end - now).total_seconds())
+
     def _pace(self, kind: str) -> None:
         if kind != "analytics":
             return
@@ -275,7 +408,7 @@ class Client:
     def _done(self, fh: IO[str], start: float, kind: str) -> None:
         """Set when the next request may start."""
         end = self.wall()
-        nxt = start + MIN_INTERVAL
+        nxt = start + self.min_interval
         if kind == "action" and end - start > SLOW_SECONDS:
             nxt = end + SLOW_WAIT
         RequestLock.set_next_allowed(fh, max(nxt, end))
@@ -296,6 +429,7 @@ class Client:
         kind = kind_of(parts.netloc, parts.path)
         for attempt in range(self.max_retries + 1):
             self._check_call()
+            self._quiet(kind)
             self._pace(kind)
             with self.lock.held() as fh:
                 start = self._wait_turn(fh)
@@ -353,7 +487,7 @@ class Client:
         if data is None:
             raise RuntimeError(f"{host} answered 404.")
         if "error" in data:
-            raise RuntimeError(f"{host} answered with an error: {data['error'].get('code')}")
+            raise ApiError(host, str(data["error"].get("code")))
         return data
 
     def head_size(self, url: str) -> int | None:
@@ -369,12 +503,13 @@ class Client:
         """Open ``url`` for streaming, as a file-like object counting its bytes.
 
         The bytes count against the session budget while they arrive; the request is logged
-        when the stream closes. The lock is held for the whole stream: one download at a time.
+        when the stream closes. A download from dumps.wikimedia.org holds one of the dump slots
+        while it runs, and the shared request lock only while it starts, so that other requests
+        (to the API, by this or another process) go on meanwhile.
         """
         self._check_call()
         self._check_size(expected_size)
-        start_calls, start_bytes = self.used()
-        del start_calls
+        _, start_bytes = self.used()
         limit_total = self.limits.max_bytes - start_bytes
         limit_file = self.limits.max_file_bytes
 
@@ -384,25 +519,28 @@ class Client:
             if total > limit_total:
                 raise BudgetExceeded("The stream passed the session's byte budget.")
 
-        kind = kind_of(urlsplit(url).netloc, urlsplit(url).path)
-        with self.lock.held() as fh:
-            start = self._wait_turn(fh)
-            when = self.clock()
-            try:
-                resp = self.opener(self._request(url, "GET", "identity"), self.timeout)
-                status = resp.status
-            except urllib.error.HTTPError as exc:
-                self.log.append(when, "GET", url, exc.code, 0)
+        parts = urlsplit(url)
+        kind = kind_of(parts.netloc, parts.path)
+        slot = self.slots.held() if kind == "dumps" else contextlib.nullcontext()
+        with slot:
+            with self.lock.held() as fh:
+                start = self._wait_turn(fh)
+                when = self.clock()
+                try:
+                    resp = self.opener(self._request(url, "GET", "identity"), self.timeout)
+                    status = resp.status
+                except urllib.error.HTTPError as exc:
+                    self.log.append(when, "GET", url, exc.code, 0)
+                    self._done(fh, start, kind)
+                    if exc.code == 403:
+                        raise SourceBlocked(f"{parts.netloc} answered 403.") from None
+                    raise RuntimeError(f"{url} answered HTTP {exc.code}.") from None
                 self._done(fh, start, kind)
-                if exc.code == 403:
-                    raise SourceBlocked(f"{urlsplit(url).netloc} answered 403.") from None
-                raise RuntimeError(f"{url} answered HTTP {exc.code}.") from None
             counting = _Counting(resp, guard)
             try:
                 yield counting  # type: ignore[misc]
             finally:
                 self.log.append(when, "GET", url, status, counting.total)
-                self._done(fh, start, kind)
                 with contextlib.suppress(Exception):
                     resp.close()
 

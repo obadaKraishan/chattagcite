@@ -243,3 +243,134 @@ def test_pacing_across_requests(tmp_path: Path) -> None:
     assert float(lock.read_text()) == now[0] + http.MIN_INTERVAL
     lock.write_text("not a number")
     assert http.RequestLock.next_allowed(lock.open()) == 0.0
+
+
+def test_lock_file_from_env_and_default(tmp_path: Path) -> None:
+    env = {"WIKIMEDIA_LOCK_FILE": str(tmp_path / "x.lock")}
+    assert http.default_lock_file(env) == tmp_path / "x.lock"
+    mac = http.default_lock_file({}, platform="darwin")
+    assert mac == Path.home() / "Library" / "Caches" / "wikimedia-clients" / "request.lock"
+    xdg = http.default_lock_file({"XDG_CACHE_HOME": str(tmp_path)}, platform="linux")
+    assert xdg == tmp_path / "wikimedia-clients" / "request.lock"
+    plain = http.default_lock_file({}, platform="linux")
+    assert plain == Path.home() / ".cache" / "wikimedia-clients" / "request.lock"
+
+
+def test_client_uses_the_env_lock(tmp_path: Path, private_lock: Path) -> None:
+    c, _ = client(tmp_path, [FakeResp(200, b"{}")])
+    assert c.lock.path == private_lock
+    c.fetch("https://en.wikipedia.org/w/api.php?a=1")
+    assert private_lock.exists()
+
+
+def test_dump_slots_two_then_wait(tmp_path: Path) -> None:
+    waits: list[float] = []
+    slots = http.DumpSlots(tmp_path, n=2, sleep=waits.append)
+    a = slots.try_take()
+    b = slots.try_take()
+    assert a is not None and b is not None and {a[0], b[0]} == {0, 1}
+    assert slots.try_take() is None  # a third download waits
+    a[1].close()  # closing the file releases its flock
+    c = slots.try_take()
+    assert c is not None and c[0] == a[0]
+    b[1].close()
+    c[1].close()
+    with slots.held() as i:
+        assert i == 0
+    assert waits == []
+
+
+def test_stream_releases_the_request_lock(tmp_path: Path, private_lock: Path) -> None:
+    """While a dump streams, another request can take the lock (non-blocking flock)."""
+    import fcntl
+
+    c, _ = client(tmp_path, [FakeResp(200, b"abc" * 10)])
+    with c.stream("https://dumps.wikimedia.org/x.gz") as src:
+        with private_lock.open("a+") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)  # would raise if still held
+            fcntl.flock(fh, fcntl.LOCK_UN)
+        slot = c.slots.try_take()  # one of the two slots is in use, the other is free
+        assert slot is not None and slot[0] == 1
+        assert c.slots.try_take() is None
+        slot[1].close()
+        assert src.read() == b"abc" * 10
+
+
+def test_min_interval_and_floor(tmp_path: Path) -> None:
+    now = [1000.0]
+    slept: list[float] = []
+
+    def sleep(sec: float) -> None:
+        slept.append(round(sec, 3))
+        now[0] += sec
+
+    op = Opener([FakeResp(200, b"{}") for _ in range(2)])
+    c = http.Client(
+        tmp_path / "log.csv",
+        opener=op,
+        sleep=sleep,
+        wall=lambda: now[0],
+        since="",
+        min_interval=1.0,
+    )
+    c.fetch("https://en.wikipedia.org/w/api.php?a=1")
+    c.fetch("https://en.wikipedia.org/w/api.php?a=2")
+    assert slept == [1.0]
+    low = http.Client(tmp_path / "log.csv", min_interval=0.01)
+    assert low.min_interval == http.MIN_INTERVAL
+
+
+def test_api_error_has_code(tmp_path: Path) -> None:
+    err = json.dumps({"error": {"code": "nosuchrevid"}}).encode()
+    c, _ = client(tmp_path, [FakeResp(200, err)])
+    with pytest.raises(http.ApiError) as exc:
+        c.action("en.wikipedia.org", {"action": "compare"})
+    assert exc.value.code == "nosuchrevid" and exc.value.host == "en.wikipedia.org"
+
+
+def test_quiet_window() -> None:
+    from datetime import datetime, timezone
+
+    # Monday 7 Dec 2026, 11:00 Central = 17:00 UTC
+    inside = datetime(2026, 12, 7, 17, 0, tzinfo=timezone.utc)
+    end = http.quiet_until(inside)
+    assert end is not None and end.astimezone(timezone.utc).hour == 19
+    assert http.quiet_until(datetime(2026, 12, 7, 19, 0, tzinfo=timezone.utc)) is None
+    assert http.quiet_until(datetime(2026, 12, 8, 17, 0, tzinfo=timezone.utc)) is None
+
+
+def test_client_sleeps_through_quiet_window(tmp_path: Path) -> None:
+    from datetime import datetime, timezone
+
+    now = [datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc).timestamp()]
+    slept: list[float] = []
+
+    def sleep(sec: float) -> None:
+        slept.append(sec)
+        now[0] += sec
+
+    op = Opener([FakeResp(200, b"{}"), FakeResp(200, b"{}")])
+    c = http.Client(
+        tmp_path / "log.csv",
+        opener=op,
+        sleep=sleep,
+        wall=lambda: now[0],
+        since="",
+        respect_quiet=True,
+    )
+    c.fetch("https://dumps.wikimedia.org/index.json")  # not an API call: no wait
+    assert slept == []
+    c.fetch("https://en.wikipedia.org/w/api.php?a=1")
+    assert slept[0] == pytest.approx(3600.0)
+
+
+def test_budget_by_kind(tmp_path: Path) -> None:
+    c, _ = client(
+        tmp_path,
+        [FakeResp(200, b"{}") for _ in range(3)],
+        limits=http.Limits(max_calls=1, kinds=("action",)),
+    )
+    c.fetch("https://dumps.wikimedia.org/a")  # dumps calls do not count
+    c.fetch("https://en.wikipedia.org/w/api.php?a=1")
+    with pytest.raises(http.BudgetExceeded):
+        c.fetch("https://en.wikipedia.org/w/api.php?a=2")
