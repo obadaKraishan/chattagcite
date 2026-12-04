@@ -26,7 +26,7 @@ ChatTagCite is an independent research project. It is not affiliated with or end
 Wikimedia Foundation or any AI company. Wikipedia is a trademark of the Wikimedia Foundation;
 the name is used here only to describe the data.
 
-## Documents (drafts)
+## Documents
 - [Sources and terms](docs/sources.md): the dumps, the APIs, their rules, and the guideline of
   20 March 2026.
 - [Prior art](docs/prior-art.md): what exists already, and what it cannot do.
@@ -41,5 +41,5 @@ uv run pytest
 ```
 
 ## License
-The code is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)). The data licenses
-will be set at the first release.
+The code is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)). The data will be
+released under CC0 1.0; please cite them (see [CITATION.cff](CITATION.cff)).
