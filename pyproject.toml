@@ -30,7 +30,10 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering",
 ]
-dependencies = []
+dependencies = [
+    "pyarrow>=17",
+    "pydantic>=2.7",
+]
 
 [project.urls]
 Repository = "https://github.com/obadaKraishan/chattagcite"
