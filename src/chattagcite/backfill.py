@@ -339,6 +339,40 @@ def stream_run(
     return results
 
 
+def stream_all(
+    plan: list[dict[str, str]],
+    out: Path,
+    log: Path,
+    workers: int,
+    cap_bytes: int,
+    min_interval: float,
+    runs: list[str] | None = None,
+) -> int:
+    """Stream every planned run, oldest first, within ``cap_bytes`` for all runs together.
+
+    The bytes already streamed are read back from the manifests under ``out`` (every attempt
+    counts), so a restarted job keeps to the same cap. Returns the runs finished.
+    """
+    by_run: dict[str, dict[str, int]] = {}
+    for row in plan:
+        by_run.setdefault(row["run"], {})[row["wiki"]] = int(row["est_bytes"] or 0)
+    finished = 0
+    for run in sorted(by_run):
+        if runs and run not in runs:
+            continue
+        est = by_run[run]
+        wikis = sorted(est, key=lambda w: (est[w], w))
+        left = cap_bytes - streamed_bytes(out)
+        print(f"run {run}: {len(wikis)} wikis, {left / GB:.1f} GB left in the cap", flush=True)
+        stream_run(run, wikis, out, log, workers, left, min_interval, est)
+        if done_wikis(out, run) >= set(wikis):
+            finished += 1
+        else:
+            print(f"run {run} is not complete; stopping here", flush=True)
+            break
+    return finished
+
+
 def _brief(e: dict) -> dict:
     keys = ("wiki", "run", "status", "bytes", "rows_total", "rows_tagged", "mb_per_s", "error")
     return {k: e[k] for k in keys if k in e}
@@ -412,6 +446,14 @@ def main(argv: list[str] | None = None) -> int:
     i = sub.add_parser("ingest")
     i.add_argument("artifact")
     i.add_argument("--raw", default="data/raw/backfill")
+    a = sub.add_parser("all")
+    a.add_argument("--plan", required=True)
+    a.add_argument("--out", required=True)
+    a.add_argument("--log", default="data/usage_log.csv")
+    a.add_argument("--workers", type=int, default=2)
+    a.add_argument("--cap-gb", type=float, required=True)
+    a.add_argument("--per-minute", type=float, default=0)
+    a.add_argument("--runs", default="", help="only these runs, joined by commas")
     t = sub.add_parser("status")
     t.add_argument("--plan", required=True)
     t.add_argument("--raw", default="data/raw/backfill")
@@ -421,7 +463,10 @@ def main(argv: list[str] | None = None) -> int:
         index = json.loads(Path(args.index).read_text(encoding="utf-8"))
         interval = 60.0 / args.per_minute if args.per_minute else 0.35
         client = Client(
-            args.log, min_interval=interval, limits=Limits(max_calls=1000), since=now_utc()
+            args.log,
+            min_interval=interval,
+            limits=Limits(max_calls=1000, kinds=("dumps",), max_bytes=10**12),
+            since=now_utc(),
         )
         new = make_plan(client, wikipedias(args.editions, index), index, Path(args.out))
         print(f"{new} lines added to {args.out}")
@@ -448,6 +493,19 @@ def main(argv: list[str] | None = None) -> int:
             int(args.max_gb * GB),
             interval,
             est,
+        )
+    elif args.cmd == "all":
+        if args.workers > 2:
+            ap.error("at most two connections to dumps.wikimedia.org")
+        interval = 60.0 / args.per_minute if args.per_minute else 0.35
+        stream_all(
+            read_plan(args.plan),
+            Path(args.out),
+            Path(args.log),
+            args.workers,
+            int(args.cap_gb * GB),
+            interval,
+            [r for r in args.runs.split(",") if r] or None,
         )
     elif args.cmd == "ingest":
         print(json.dumps(ingest(Path(args.artifact), Path(args.raw))))

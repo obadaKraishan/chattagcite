@@ -201,3 +201,20 @@ def test_main_status_and_errors(tmp_path: Path, capsys: pytest.CaptureFixture) -
     with pytest.raises(SystemExit):
         backfill.main(["stream", "--run", "1", "--wikis", "all", "--out", "x"])
     assert backfill.where() in ("mac", "actions")
+
+
+def test_stream_all_skips_done_runs_and_keeps_the_cap(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    out = tmp_path / "raw"
+    backfill.append_manifest(
+        out / "20260301" / "manifest.jsonl", {"wiki": "fywiki", "status": "ok", "bytes": 60}
+    )
+    plan = [
+        {"wiki": "fywiki", "run": "20260301", "est_bytes": "60"},
+        {"wiki": "fywiki", "run": "20260401", "est_bytes": "60"},
+    ]
+    n = backfill.stream_all(plan, out, tmp_path / "log.csv", 1, 100, 0.35)
+    assert n == 1  # the first run was done; the second would pass the cap of 100 bytes
+    printed = capsys.readouterr().out
+    assert "would pass the byte cap" in printed and "not complete" in printed
