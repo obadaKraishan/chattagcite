@@ -72,3 +72,18 @@ def test_filter_gzip() -> None:
     assert (stats.insert_lines, stats.rows_total, stats.candidate_lines) == (2, 6, 1)
     assert stats.matched_rows == 3
     assert stats.seconds >= 0
+
+
+def test_filter_one_row_per_line() -> None:
+    """The layout of the dumps of December 2026: one row per line after the INSERT line."""
+    body = (
+        b"INSERT INTO `externallinks` VALUES\n"
+        b"(1,10,'https://com.example.www.','/a?utm_source=chatgpt.com'),\n"
+        b"(2,10,'https://org.example.','/b?x=1'),\n"
+        b"(3,11,'https://com.example.','/c?utm_source=openai');\n"
+    )
+    stats = sqldump.FilterStats()
+    found = list(sqldump.filter_gzip(io.BytesIO(gzip.compress(HEADER + body)), stats))
+    assert [r.el_id for r, _ in found] == [1, 3]
+    assert (stats.insert_lines, stats.rows_total, stats.candidate_lines) == (1, 3, 2)
+    assert sqldump.count_rows(b"INSERT INTO `externallinks` VALUES\n") == 0

@@ -126,7 +126,9 @@ class FilterStats:
 
 
 def count_rows(line: bytes) -> int:
-    """Rows in an INSERT line, counted cheaply (one more than the tuple separators)."""
+    """Rows in a line, counted cheaply (one more than the tuple separators; 0 if none)."""
+    if not (line.startswith(b"(") or b"VALUES (" in line[:64]):
+        return 0
     return line.count(b"),(") + 1
 
 
@@ -138,14 +140,17 @@ def filter_lines(
     for line in lines:
         stats.lines += 1
         stats.uncompressed_bytes += len(line)
-        if not line.startswith(b"INSERT INTO"):
+        # Two layouts: older dumps put many rows on each INSERT line; the dumps of December
+        # 2026 on put "INSERT INTO ... VALUES" on its own line and then one row per line.
+        if line.startswith(b"INSERT INTO"):
+            stats.insert_lines += 1
+        elif not line.startswith(b"("):
             if not stats.columns and len(header) < 20000:
                 header += line
                 cols = columns(header)
                 if cols:
                     stats.columns = tuple(cols)
             continue
-        stats.insert_lines += 1
         if count_all:
             stats.rows_total += count_rows(line)
         if not patterns.PREFILTER.search(line):
