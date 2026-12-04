@@ -90,11 +90,12 @@ for links carrying `utm_source=chatgpt.com`, with values added later (Copilot's 
   memory: the tagged URLs on each side are counted, and a link counts as added when the
   revision's side holds it more often than the parent's. A page creation is compared with an
   empty page.
-- The filter's hits and the tagged revisions differ, and the log explains why. Of the filter's
-  15,806 hits on 4 December 2026, the public log shows 15,764: 3,303 from the months when it only
-  logged, 1,140 later hits on edits that were never saved (the filter only tags, so another
-  check stopped them), and 11,321 saved, tagged edits, against the tag's 11,301 rows in the
-  dump (deleted and hidden revisions account for the rest).
+- The filter's hits and the tagged revisions differ, and the log explains why. On 4 December
+  2026 the filter counted 15,806 hits, of which its public log shows 15,764 (42 are hidden):
+  3,303 from the months when it only logged, 1,140 later hits on edits that were never saved
+  (the filter only tags, so another check stopped them), and 11,321 saved, tagged edits. The
+  `change_tag` dump of 1 December 2026 holds the tag on 11,301 revisions: 11,268 of them are in
+  the log, and 33 are not (the hidden entries). Together the two sources name 14,358 revisions.
 
 ## 5. The search cross-check
 
