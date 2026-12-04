@@ -170,7 +170,7 @@ def test_analytics_pacing(tmp_path: Path) -> None:
     url = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/x"
     c.get_json(url)
     c.get_json(url)
-    assert slept == [pytest.approx(http.ANALYTICS_INTERVAL)]
+    assert slept[0] == pytest.approx(http.ANALYTICS_INTERVAL)
 
 
 def test_download_once_and_read_only(tmp_path: Path) -> None:
@@ -216,3 +216,30 @@ def test_default_client(tmp_path: Path) -> None:
     c = http.default_client(tmp_path)
     assert c.log.path == tmp_path / "data" / "usage_log.csv"
     assert c.used() == (0, 0)
+
+
+def test_pacing_across_requests(tmp_path: Path) -> None:
+    """Two requests start at least MIN_INTERVAL apart; a slow API call buys a 5 s wait."""
+    now = [1000.0]
+    slept: list[float] = []
+
+    def sleep(sec: float) -> None:
+        slept.append(round(sec, 3))
+        now[0] += sec
+
+    class SlowOpener(Opener):
+        def __call__(self, req, timeout):
+            if "slow" in req.full_url:
+                now[0] += 2.0
+            return super().__call__(req, timeout)
+
+    op = SlowOpener([FakeResp(200, b"{}") for _ in range(3)])
+    c = http.Client(tmp_path / "log.csv", opener=op, sleep=sleep, wall=lambda: now[0], since="")
+    c.fetch("https://en.wikipedia.org/w/api.php?a=1")
+    c.fetch("https://en.wikipedia.org/w/api.php?slow=1")
+    c.fetch("https://en.wikipedia.org/w/api.php?a=3")
+    assert slept == [http.MIN_INTERVAL, http.SLOW_WAIT]
+    lock = tmp_path / ".request.lock"
+    assert float(lock.read_text()) == now[0] + http.MIN_INTERVAL
+    lock.write_text("not a number")
+    assert http.RequestLock.next_allowed(lock.open()) == 0.0

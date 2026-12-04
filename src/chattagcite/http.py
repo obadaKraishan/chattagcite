@@ -7,7 +7,9 @@ Every request:
   process of this project on the machine, not only within one;
 - sends ``maxlag`` to the MediaWiki Action API and waits when the servers are lagged;
 - backs off on HTTP 429 and 5xx, honouring ``Retry-After``; an HTTP 403 stops the source;
-- keeps Analytics (page views) calls at least ``ANALYTICS_INTERVAL`` seconds apart;
+- keeps any two requests at least ``MIN_INTERVAL`` seconds apart, across processes, waits
+  ``SLOW_WAIT`` seconds after a slow Action API call, and keeps Analytics (page views) calls at
+  least ``ANALYTICS_INTERVAL`` seconds apart;
 - counts against the session budget (calls, bytes, and the size of one file), read back from
   the usage log so that separate processes share it;
 - adds one line to the usage log: time, method, host, path, status, bytes and kind.
@@ -45,6 +47,14 @@ LOG_FIELDS = ["time", "method", "host", "path", "status", "bytes", "kind"]
 MAXLAG_SECONDS = 5
 #: At most 60 Analytics calls a minute, the limit while another project also calls Wikimedia.
 ANALYTICS_INTERVAL = 1.05
+#: The least time between the starts of any two requests, across every process of the project:
+#: about 171 a minute, under Wikimedia's 200 a minute for a client known by its User-Agent and
+#: under the Robot policy's 5 a second.
+MIN_INTERVAL = 0.35
+#: After an Action API request that took longer than SLOW_SECONDS, wait SLOW_WAIT seconds
+#: before the next request (the Robot policy's rule for expensive calls).
+SLOW_SECONDS = 1.0
+SLOW_WAIT = 5.0
 
 
 class SourceBlocked(RuntimeError):
@@ -120,23 +130,41 @@ class UsageLog:
 
 
 class RequestLock:
-    """An advisory ``flock`` held for the length of one request."""
+    """An advisory ``flock`` held for the length of one request.
+
+    The lock file also holds the wall-clock time before which the next request may not start,
+    so the pacing holds across processes.
+    """
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
 
     @contextlib.contextmanager
-    def held(self) -> Iterator[None]:
-        if fcntl is None:  # pragma: no cover
-            yield
-            return
+    def held(self) -> Iterator[IO[str]]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+        with self.path.open("a+") as fh:
+            if fcntl is not None:
+                fcntl.flock(fh, fcntl.LOCK_EX)
             try:
-                yield
+                yield fh
             finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+
+    @staticmethod
+    def next_allowed(fh: IO[str]) -> float:
+        fh.seek(0)
+        try:
+            return float(fh.read().strip() or 0)
+        except ValueError:
+            return 0.0
+
+    @staticmethod
+    def set_next_allowed(fh: IO[str], when: float) -> None:
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"{when:.3f}")
+        fh.flush()
 
 
 class _Counting:
@@ -174,6 +202,7 @@ class Client:
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         clock: Callable[[], str] = now_utc,
+        wall: Callable[[], float] = time.time,
         max_retries: int = 5,
         base_delay: float = 2.0,
         timeout: float = 60.0,
@@ -187,6 +216,7 @@ class Client:
         self.sleep = sleep
         self.monotonic = monotonic
         self.clock = clock
+        self.wall = wall
         self.max_retries = max_retries
         self.base_delay = base_delay
         self.timeout = timeout
@@ -235,6 +265,21 @@ class Client:
                 now = max(now + wait, self.monotonic())
         self._last_analytics = now
 
+    def _wait_turn(self, fh: IO[str]) -> float:
+        """Sleep until the shared pacing allows a request; return the start time."""
+        wait = RequestLock.next_allowed(fh) - self.wall()
+        if wait > 0:
+            self.sleep(wait)
+        return self.wall()
+
+    def _done(self, fh: IO[str], start: float, kind: str) -> None:
+        """Set when the next request may start."""
+        end = self.wall()
+        nxt = start + MIN_INTERVAL
+        if kind == "action" and end - start > SLOW_SECONDS:
+            nxt = end + SLOW_WAIT
+        RequestLock.set_next_allowed(fh, max(nxt, end))
+
     def _delay(self, headers: Any, attempt: int) -> float:
         retry_after = headers.get("Retry-After") if headers is not None else None
         if retry_after:
@@ -252,7 +297,8 @@ class Client:
         for attempt in range(self.max_retries + 1):
             self._check_call()
             self._pace(kind)
-            with self.lock.held():
+            with self.lock.held() as fh:
+                start = self._wait_turn(fh)
                 when = self.clock()
                 try:
                     resp = self.opener(self._request(url, method, "gzip"), self.timeout)
@@ -261,6 +307,7 @@ class Client:
                     resp, status = exc, exc.code
                 except (urllib.error.URLError, TimeoutError, ConnectionError):
                     self.log.append(when, method, url, 0, 0)
+                    self._done(fh, start, kind)
                     if attempt < self.max_retries:
                         self.sleep(self.base_delay * (2**attempt))
                         continue
@@ -268,6 +315,7 @@ class Client:
                 raw = resp.read() if method != "HEAD" else b""
                 headers = resp.headers
                 self.log.append(when, method, url, status, len(raw))
+                self._done(fh, start, kind)
             if status == 403:
                 raise SourceBlocked(f"{parts.netloc} answered 403. Stop using this source.")
             if status == 429 or status >= 500:
@@ -336,13 +384,16 @@ class Client:
             if total > limit_total:
                 raise BudgetExceeded("The stream passed the session's byte budget.")
 
-        with self.lock.held():
+        kind = kind_of(urlsplit(url).netloc, urlsplit(url).path)
+        with self.lock.held() as fh:
+            start = self._wait_turn(fh)
             when = self.clock()
             try:
                 resp = self.opener(self._request(url, "GET", "identity"), self.timeout)
                 status = resp.status
             except urllib.error.HTTPError as exc:
                 self.log.append(when, "GET", url, exc.code, 0)
+                self._done(fh, start, kind)
                 if exc.code == 403:
                     raise SourceBlocked(f"{urlsplit(url).netloc} answered 403.") from None
                 raise RuntimeError(f"{url} answered HTTP {exc.code}.") from None
@@ -351,6 +402,7 @@ class Client:
                 yield counting  # type: ignore[misc]
             finally:
                 self.log.append(when, "GET", url, status, counting.total)
+                self._done(fh, start, kind)
                 with contextlib.suppress(Exception):
                     resp.close()
 
