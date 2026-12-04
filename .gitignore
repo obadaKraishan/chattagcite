@@ -10,6 +10,8 @@ docs/roadmap.md
 data/raw
 data/raw/
 data/interim/
+# The request lock of the HTTP client (it paces requests across processes)
+data/.request.lock
 
 # Secrets
 *.env
