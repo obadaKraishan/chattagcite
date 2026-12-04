@@ -27,6 +27,7 @@ import os
 import shutil
 import sys
 import time
+import zlib
 from collections.abc import Iterable
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from dataclasses import dataclass
@@ -38,6 +39,8 @@ from chattagcite import dumps, sqldump
 from chattagcite.http import Client, Limits, now_utc
 
 GB = 1_000_000_000
+#: Passes over a run's missing wikis (a network error, a failed check) before stopping.
+PASSES = 3
 #: The columns of a raw backfill file.
 RAW_COLUMNS = (
     "wiki",
@@ -221,11 +224,18 @@ def stream_one(job: Job, client: Client | None = None, tries: int = 2) -> dict:
     ok = False
     attempts = 0
     t0 = time.monotonic()
-    for attempts in range(1, tries + 1):  # noqa: B007 - the count is reported
+    for attempts in range(1, tries + 1):
         stats = sqldump.FilterStats()
         t0 = time.monotonic()
-        with client.stream(lf.url, expected_size=lf.size) as src:
-            rows = raw_rows(job.wiki, job.run, sqldump.filter_blocks(src, stats))
+        try:
+            with client.stream(lf.url, expected_size=lf.size) as src:
+                rows = raw_rows(job.wiki, job.run, sqldump.filter_blocks(src, stats))
+        except (OSError, EOFError, zlib.error) as exc:  # a network error or a cut stream
+            if attempts == tries:
+                raise
+            print(f"{job.wiki} {job.run}: {type(exc).__name__}; trying again", flush=True)
+            client.sleep(30)
+            continue
         ok = (
             stats.sha1 == lf.sha1
             and stats.compressed_bytes == lf.size
@@ -362,9 +372,16 @@ def stream_all(
             continue
         est = by_run[run]
         wikis = sorted(est, key=lambda w: (est[w], w))
-        left = cap_bytes - streamed_bytes(out)
-        print(f"run {run}: {len(wikis)} wikis, {left / GB:.1f} GB left in the cap", flush=True)
-        stream_run(run, wikis, out, log, workers, left, min_interval, est)
+        for attempt in range(1, PASSES + 1):
+            left = cap_bytes - streamed_bytes(out)
+            todo = set(wikis) - done_wikis(out, run)
+            if not todo:
+                break
+            print(
+                f"run {run}, pass {attempt}: {len(todo)} wikis, {left / GB:.1f} GB left in the cap",
+                flush=True,
+            )
+            stream_run(run, wikis, out, log, workers, left, min_interval, est)
         if done_wikis(out, run) >= set(wikis):
             finished += 1
         else:

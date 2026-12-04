@@ -218,3 +218,27 @@ def test_stream_all_skips_done_runs_and_keeps_the_cap(
     assert n == 1  # the first run was done; the second would pass the cap of 100 bytes
     printed = capsys.readouterr().out
     assert "would pass the byte cap" in printed and "not complete" in printed
+
+
+def test_stream_one_retries_a_network_error(tmp_path: Path) -> None:
+    import urllib.error
+
+    sha = hashlib.sha1(FILE).hexdigest()
+    answers = iter([urllib.error.URLError("handshake timed out"), (200, FILE)])
+
+    def gz():
+        a = next(answers)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    c, _ = make_client(
+        tmp_path,
+        {
+            "dumpstatus.json": (200, status_json("fywiki", "20260301", sha, len(FILE))),
+            "externallinks.sql.gz": gz,
+        },
+    )
+    c.max_retries = 0
+    entry = backfill.stream_one(job(tmp_path), client=c)
+    assert entry["status"] == "ok" and entry["attempts"] == 2
