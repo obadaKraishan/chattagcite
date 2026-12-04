@@ -36,6 +36,12 @@ _ESCAPES = {
 }
 _ESC = re.compile(rb"\\(.)", re.S)
 _CREATE = re.compile(rb"CREATE TABLE `externallinks` \((.*?)\n\)", re.S)
+
+
+def _create_re(table: str) -> re.Pattern[bytes]:
+    return re.compile(rb"CREATE TABLE `" + re.escape(table.encode()) + rb"` \((.*?)\n\)", re.S)
+
+
 EXPECTED_COLUMNS = ["el_id", "el_from", "el_to_domain_index", "el_to_path"]
 
 
@@ -82,9 +88,10 @@ def rebuild_url(domain_index: str, path: str) -> str:
     return f"{prefix}{reverse_host(rest)}{port}{path}"
 
 
-def columns(header: bytes) -> list[str]:
-    """The column names of ``externallinks`` from the dump's CREATE TABLE statement."""
-    m = _CREATE.search(header)
+def columns(header: bytes, table: str = "externallinks") -> list[str]:
+    """The column names of ``table`` from the dump's CREATE TABLE statement."""
+    pattern = _CREATE if table == "externallinks" else _create_re(table)
+    m = pattern.search(header)
     if not m:
         return []
     names = []
