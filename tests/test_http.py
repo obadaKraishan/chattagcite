@@ -304,7 +304,7 @@ def test_min_interval_and_floor(tmp_path: Path) -> None:
         slept.append(round(sec, 3))
         now[0] += sec
 
-    op = Opener([FakeResp(200, b"{}") for _ in range(2)])
+    op = Opener([FakeResp(200, b"{}") for _ in range(3)])
     c = http.Client(
         tmp_path / "log.csv",
         opener=op,
@@ -316,6 +316,9 @@ def test_min_interval_and_floor(tmp_path: Path) -> None:
     c.fetch("https://en.wikipedia.org/w/api.php?a=1")
     c.fetch("https://en.wikipedia.org/w/api.php?a=2")
     assert slept == [1.0]
+    # Another kind of request waits only for the shared gap, not for the client's own pace.
+    c.fetch("https://dumps.wikimedia.org/x/dumpstatus.json")
+    assert slept == [1.0, http.MIN_INTERVAL]
     low = http.Client(tmp_path / "log.csv", min_interval=0.01)
     assert low.min_interval == http.MIN_INTERVAL
 

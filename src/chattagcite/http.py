@@ -7,9 +7,11 @@ Every request:
   process on the machine that uses the same lock file, not only within one;
 - sends ``maxlag`` to the MediaWiki Action API and waits when the servers are lagged;
 - backs off on HTTP 429 and 5xx, honouring ``Retry-After``; an HTTP 403 stops the source;
-- keeps any two requests at least ``min_interval`` seconds apart (``MIN_INTERVAL`` by
-  default), across processes, waits ``SLOW_WAIT`` seconds after a slow Action API call, and
-  keeps Analytics (page views) calls at least ``ANALYTICS_INTERVAL`` seconds apart;
+- keeps any two requests at least ``MIN_INTERVAL`` seconds apart, across processes, and waits
+  ``SLOW_WAIT`` seconds after a slow Action API call;
+- keeps this client's own requests of one kind (Action API, dumps...) at least
+  ``min_interval`` seconds apart (``MIN_INTERVAL`` by default; 1.0 s gives 60 a minute), and
+  Analytics (page views) calls at least ``ANALYTICS_INTERVAL`` seconds apart;
 - counts against the session budget (calls, bytes, and the size of one file), read back from
   the usage log so that separate processes share it;
 - adds one line to the usage log: time, method, host, path, status, bytes and kind.
@@ -345,6 +347,7 @@ class Client:
         self.base_delay = base_delay
         self.timeout = timeout
         self._last_analytics: float | None = None
+        self._last_start: dict[str, float] = {}
 
     # -- budget ---------------------------------------------------------------------------
 
@@ -387,12 +390,23 @@ class Client:
         if end is not None:
             self.sleep((end - now).total_seconds())
 
+    def _own_pace(self, kind: str) -> None:
+        """Keep this client's requests of one kind ``min_interval`` apart (wall clock)."""
+        last = self._last_start.get(kind)
+        if last is not None:
+            wait = last + self.min_interval - self.wall()
+            if wait > 0:
+                self.sleep(wait)
+        self._last_start[kind] = self.wall()
+
     def _pace(self, kind: str) -> None:
         if kind != "analytics":
+            self._own_pace(kind)
             return
         now = self.monotonic()
+        interval = max(ANALYTICS_INTERVAL, self.min_interval)
         if self._last_analytics is not None:
-            wait = self._last_analytics + ANALYTICS_INTERVAL - now
+            wait = self._last_analytics + interval - now
             if wait > 0:
                 self.sleep(wait)
                 now = max(now + wait, self.monotonic())
@@ -408,7 +422,7 @@ class Client:
     def _done(self, fh: IO[str], start: float, kind: str) -> None:
         """Set when the next request may start."""
         end = self.wall()
-        nxt = start + self.min_interval
+        nxt = start + MIN_INTERVAL
         if kind == "action" and end - start > SLOW_SECONDS:
             nxt = end + SLOW_WAIT
         RequestLock.set_next_allowed(fh, max(nxt, end))
@@ -523,6 +537,7 @@ class Client:
         kind = kind_of(parts.netloc, parts.path)
         slot = self.slots.held() if kind == "dumps" else contextlib.nullcontext()
         with slot:
+            self._own_pace(kind)
             with self.lock.held() as fh:
                 start = self._wait_turn(fh)
                 when = self.clock()
