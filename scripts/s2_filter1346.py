@@ -86,8 +86,11 @@ def defs(client: Client) -> None:
     print(f"{len(rows)} tag definitions; sha1 ok: {sha_ok}")
 
 
-def stream(client: Client, tag_id: int) -> None:
+def stream(client: Client, tag_id: int, sha1: str = "", size: int = 0) -> None:
+    """Stream change_tag; ``sha1`` and ``size`` override index.json (a re-published file)."""
     info = file_info(client, "changetagstable")
+    if sha1:
+        info.update(sha1=sha1, size=size, source="the run's dumpstatus.json and a HEAD request")
     dest = RAW / f"enwiki-{RUN}-change_tag-{tag_id}.parquet"
     if dest.exists():
         sys.exit(f"{dest} exists; raw files are written once")
@@ -260,6 +263,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["defs", "stream", "compare", "gap", "gap-summary", "summary"])
     ap.add_argument("--tag-id", type=int)
+    ap.add_argument("--sha1", default="", help="the file's SHA-1 from the run's status")
+    ap.add_argument("--size", type=int, default=0, help="the file's size from a HEAD request")
     ap.add_argument("--per-minute", type=float, default=60)
     ap.add_argument("--since", required=False, default="", help="the session's start (UTC)")
     ap.add_argument("--max-action-calls", type=int, default=30_000)
@@ -276,7 +281,7 @@ def main() -> int:
         client = Client(LOG, limits=limits, since=now_utc(), min_interval=interval)
         if args.tag_id is None:
             sys.exit("--tag-id is needed")
-        stream(client, args.tag_id)
+        stream(client, args.tag_id, args.sha1, args.size)
         return 0
     if not args.since:
         sys.exit("--since (the session's start) is needed to count the session's API calls")
