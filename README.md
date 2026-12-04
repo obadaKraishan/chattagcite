@@ -22,8 +22,17 @@ meantime, across Wikipedia's language editions.
   revision identifiers, dates, edit tags and counts.
 
 ## Independence
-ChatTagCite is an independent research project. It is not affiliated with or endorsed by NCI,
-the Wikimedia Foundation or any AI company.
+ChatTagCite is an independent research project. It is not affiliated with or endorsed by the
+Wikimedia Foundation or any AI company. Wikipedia is a trademark of the Wikimedia Foundation;
+the name is used here only to describe the data.
+
+## Documents (drafts)
+- [Sources and terms](docs/sources.md): the dumps, the APIs, their rules, and the guideline of
+  20 March 2026.
+- [Prior art](docs/prior-art.md): what exists already, and what it cannot do.
+- [Patterns](docs/patterns.md): the tags and their variants.
+- [Schema](docs/schema.md) and [method](docs/method.md): the tables, the keys, the dates and
+  the limits.
 
 ## Development
 ```bash
