@@ -177,6 +177,8 @@ class UsageLog:
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
+        #: (since, kinds) -> (bytes of the file read so far, calls, bytes counted)
+        self._read: dict[tuple[str, tuple[str, ...] | None], tuple[int, int, int]] = {}
 
     def append(self, when: str, method: str, url: str, status: int, nbytes: int) -> None:
         parts = urlsplit(url)
@@ -191,15 +193,32 @@ class UsageLog:
             writer.writerow([when, method, parts.netloc, path, status, nbytes, kind])
 
     def totals(self, since: str = "", kinds: tuple[str, ...] | None = None) -> tuple[int, int]:
-        """Calls and bytes logged at or after ``since`` (an ISO time in UTC), of ``kinds``."""
+        """Calls and bytes logged at or after ``since`` (an ISO time in UTC), of ``kinds``.
+
+        The log only grows, so each call reads only the lines added since the previous one
+        (other processes append to the same file); a file that shrank is read again whole.
+        """
         if not self.path.exists():
             return 0, 0
-        calls = nbytes = 0
-        with self.path.open(newline="", encoding="utf-8") as fh:
-            for row in csv.DictReader(fh):
-                if row["time"] >= since and (kinds is None or row["kind"] in kinds):
-                    calls += 1
-                    nbytes += int(row["bytes"] or 0)
+        key = (since, kinds)
+        offset, calls, nbytes = self._read.get(key, (0, 0, 0))
+        if self.path.stat().st_size < offset:
+            offset, calls, nbytes = 0, 0, 0
+        with self.path.open("rb") as fh:
+            fh.seek(offset)
+            chunk = fh.read()
+        end = chunk.rfind(b"\n") + 1  # whole lines only; a line being written waits
+        lines = chunk[:end].decode("utf-8").splitlines()
+        if offset == 0 and lines:
+            lines = lines[1:]  # the header
+        for row in csv.reader(lines):
+            if len(row) < len(LOG_FIELDS):
+                continue
+            when, kind = row[0], row[6]
+            if when >= since and (kinds is None or kind in kinds):
+                calls += 1
+                nbytes += int(row[5] or 0)
+        self._read[key] = (offset + end, calls, nbytes)
         return calls, nbytes
 
 

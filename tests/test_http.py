@@ -377,3 +377,18 @@ def test_budget_by_kind(tmp_path: Path) -> None:
     c.fetch("https://en.wikipedia.org/w/api.php?a=1")
     with pytest.raises(http.BudgetExceeded):
         c.fetch("https://en.wikipedia.org/w/api.php?a=2")
+
+
+def test_usage_totals_read_only_new_lines(tmp_path) -> None:
+    log = http.UsageLog(tmp_path / "log.csv")
+    log.append("2026-12-05T00:00:00.000Z", "GET", "https://a.org/w/api.php?x=1", 200, 10)
+    assert log.totals() == (1, 10)
+    log.append("2026-12-05T00:00:01.000Z", "GET", "https://dumps.wikimedia.org/f", 200, 5)
+    assert log.totals() == (2, 15)
+    assert log.totals(kinds=("action",)) == (1, 10)
+    assert log.totals(since="2026-12-05T00:00:01") == (1, 5)
+    other = http.UsageLog(tmp_path / "log.csv")  # another process appends
+    other.append("2026-12-05T00:00:02.000Z", "GET", "https://a.org/w/api.php?y", 429, 0)
+    assert log.totals() == (3, 15)
+    (tmp_path / "log.csv").write_text("time,method,host,path,status,bytes,kind\n")
+    assert log.totals() == (0, 0)  # a file that shrank is read again
