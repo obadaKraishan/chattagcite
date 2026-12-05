@@ -7,6 +7,42 @@ All notable changes to ChatTagCite are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- The history of every tagged article link (`linkhistory.py`): the revision that added it and,
+  for a gone link, the revision that removed it and how, found page by page by one revision
+  list and one k-ary search shared by the page's links, the texts read in memory only. A call
+  asks for fewer revisions on large pages and follows the API's continuation; a link already in
+  the window's first revision is followed back to 30 November 2022, and its parent decides when
+  the page was not edited in between. English links start from the revision filter 1346 saw.
+  A resumable batch (`scripts/s3_history.py`) with a call budget and the Monday window.
+- Removal types refined: a revert's edit tags come first; a stripped tag counts the link's
+  address before and after (a page citing one source twice is not stripped when the tagged copy
+  goes); a redirect is recognized in any language; a link written percent-decoded is found.
+- `links` gains `add_status`, `added_rev_id`, `added_at`, `remove_status`, `removed_rev_id`,
+  `removed_at`, `removal_type` and `views_while_present`; `enwiki_filter_additions` gains
+  `reached_snapshot` and the removal of English filter-route links that no snapshot holds.
+- `edition_rules`: the public edit filters and spam-list rules that mark or block the tags, for
+  the 20 editions with the most tagged links (`scripts/s3_edition_rules.py`).
+- Page views of every article with a tagged link, from the earliest day a link is known
+  present (`scripts/s3_pageviews.py`), following the history and pausing while another
+  project's batch runs.
+- EventStreams `page-links-change` (`eventstream.py`): a reader that drops the performer and
+  every user field on read, a probe of how far back the stream replays, and a one-day pilot
+  compared with the English filter route (`scripts/s3_eventstreams.py`).
+- The hand check of the removal types: a stratified sample and the agreement, with Cohen's
+  kappa (`scripts/s3_handcheck.py`); the history's numbers as aggregates (`scripts/s3_numbers.py`).
+- `privacy.py`: a tagged link whose target is a user page holds a username, so it is counted,
+  never listed; the user-namespace names come from each wiki's `siteinfo`, and an unknown wiki
+  stops the build. `scripts/s3_user_titles.py` counts such titles on disk and redacts them.
+- `data/usage_daily.csv` and `python -m chattagcite.usage`: requests and bytes per day, host,
+  kind and status, without paths or query strings.
+
+### Changed
+- `in_first_snapshot` is now `survived_to_first_snapshot`.
+- The usage log is no longer tracked: its query strings can hold page ids of user pages. It
+  stays on the machine that made the requests.
+- The usage log's totals read only the lines added since the last call.
+- Every summary is regenerated from the final tables (`scripts/s3_summaries.py`).
+
 - One request lock for every Wikimedia client on the machine: `WIKIMEDIA_LOCK_FILE`, by default
   in the user's cache folder, with the protocol in `http.py`. Downloads from
   dumps.wikimedia.org hold one of two dump slots and take the lock only to start, so API calls
