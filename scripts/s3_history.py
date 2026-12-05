@@ -1,0 +1,305 @@
+"""The history of every tagged article link, as a resumable batch job.
+
+    python scripts/s3_history.py plan
+    python scripts/s3_history.py run [--sample N --out FILE] [--max-pages N]
+    python scripts/s3_history.py status
+
+``plan`` turns the final tables into one job per article (namespace 0): for each tagged link,
+the window of its adding revision and, when it is gone, of its removing revision; and for each
+English link that edit filter 1346 saw being added and no snapshot holds, its removal. A link
+whose adding revision the filter route already knows (same page and URL, inside the window)
+starts from that revision.
+
+``run`` works through the jobs in order (pages with new or gone links first, then the English
+filter-route removals, then the links of the first snapshot) and appends one line per page to
+the results file, which is also the progress file: a stopped run resumes at the next page. Every
+request goes through the shared lock (0.35 s between any two, ``maxlag=5``), sleeps through the
+Monday window, and counts against the session's budget of Action API calls. Page text is read in
+memory and never written; no request asks for a user or an edit summary.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import random
+import sys
+import time
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from chattagcite import linkhistory, models
+from chattagcite.http import ApiError, BudgetExceeded, Client, Limits, SourceBlocked, now_utc
+from chattagcite.tables import read
+
+TABLES = Path("data/interim/tables")
+OUT = Path("data/interim/history")
+PLAN = OUT / "plan.jsonl"
+RESULTS = OUT / "results.jsonl"
+EDITIONS = Path("data/interim/s1/editions.csv")
+LOG = Path("data/usage_log.csv")
+#: The session's start: its Action API budget counts from here.
+SINCE = "2026-12-05T13:00:00Z"
+BUDGET = 150_000
+
+
+def iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def day(d: date) -> str:
+    return f"{d.isoformat()}T00:00:00Z"
+
+
+def hosts() -> dict[str, str]:
+    with EDITIONS.open(newline="", encoding="utf-8") as fh:
+        return {r["dbname"]: r["host"] for r in csv.DictReader(fh)}
+
+
+def plan() -> dict:
+    links = [r for r in read(TABLES / "links.parquet") if r["namespace"] == 0]
+    snaps = read(TABLES / "snapshots.parquet")
+    adds = read(TABLES / "enwiki_filter_additions.parquet")
+    host = hosts()
+    runs: dict[str, list[date]] = defaultdict(list)
+    done_at: dict[tuple[str, date], str] = {}
+    for s in snaps:
+        runs[s["wiki"]].append(s["snapshot"])
+        done_at[(s["wiki"], s["snapshot"])] = iso(s["dump_completed_at"])
+    for v in runs.values():
+        v.sort()
+    filt: dict[tuple[int, str], list[tuple[str, int]]] = defaultdict(list)
+    for a in adds:
+        if a["namespace"] == 0 and a["rev_id"] is not None:
+            filt[(a["page_id"], a["url"])].append((iso(a["timestamp"]), a["rev_id"]))
+    jobs: dict[tuple[str, int], dict] = {}
+    kinds: Counter = Counter()
+
+    def job(wiki: str, page_id: int, exists: bool = True) -> dict:
+        key = (wiki, page_id)
+        if key not in jobs:
+            jobs[key] = {
+                "wiki": wiki,
+                "host": host[wiki],
+                "page_id": page_id,
+                "exists": exists,
+                "tasks": [],
+                "kinds": [],
+            }
+        return jobs[key]
+
+    for r in links:
+        wiki, rs = r["wiki"], runs[r["wiki"]]
+        i = rs.index(r["first_seen"])
+        add_end = done_at[(wiki, r["first_seen"])]
+        add_start = linkhistory.EARLIEST if r["in_first_snapshot"] else day(rs[i - 1])
+        task = {"key": r["link_id"], "url": r["url"], "add_start": add_start, "add_end": add_end}
+        kind = "first_snapshot" if r["in_first_snapshot"] else "new"
+        if r["status"] == "gone":
+            j = rs.index(r["last_seen"])
+            task.update(gone=True, remove_end=done_at[(wiki, rs[j + 1])])
+            kind += "+gone"
+        if wiki == "enwiki":
+            seen = [
+                x for x in filt.get((r["page_id"], r["url"]), []) if add_start <= x[0] <= add_end
+            ]
+            if seen:
+                when, rev = max(seen)
+                task.update(known_add_rev=rev, add_start=when)
+                kind += "+filter_route_add"
+        kinds[kind] += 1
+        jb = job(wiki, r["page_id"], r["page_exists"])
+        jb["tasks"].append(task)
+        jb["kinds"].append(kind)
+    # English filter-route links that no snapshot holds: their removal
+    en = {(r["page_id"], r["url"]) for r in links if r["wiki"] == "enwiki"}
+    en_done = sorted(done_at[("enwiki", s)] for s in runs["enwiki"])
+    for a in adds:
+        if a["namespace"] != 0 or (a["page_id"], a["url"]) in en:
+            continue
+        when = iso(a["timestamp"])
+        later = [c for c in en_done if c > when]
+        if not later:
+            kinds["filter_after_last_dump"] += 1
+            continue
+        jb = job("enwiki", a["page_id"])
+        jb["tasks"].append(
+            {
+                "key": "f" + models.link_id("enwiki", a["rev_id"], a["url"])[1:],
+                "url": a["url"],
+                "add_start": when,
+                "add_end": when,
+                "gone": True,
+                "remove_end": later[0],
+                "known_add_rev": a["rev_id"],
+            }
+        )
+        jb["kinds"].append("filter_never_in_snapshot")
+        kinds["filter_never_in_snapshot"] += 1
+    out = []
+    for jb in jobs.values():
+        ks = jb.pop("kinds")
+        if any(("new" in k or "gone" in k) for k in ks):
+            jb["priority"] = 0
+        elif any(k == "filter_never_in_snapshot" for k in ks):
+            jb["priority"] = 1
+        else:
+            jb["priority"] = 2
+        jb["tasks"] = _dedupe(jb["tasks"])
+        out.append(jb)
+    out.sort(key=lambda j: (j["priority"], j["wiki"], j["page_id"]))
+    OUT.mkdir(parents=True, exist_ok=True)
+    with PLAN.open("w", encoding="utf-8") as fh:
+        for jb in out:
+            fh.write(json.dumps(jb, sort_keys=True) + "\n")
+    summary = {
+        "pages": len(out),
+        "pages_by_priority": dict(Counter(j["priority"] for j in out)),
+        "pages_missing": sum(not j["exists"] for j in out),
+        "tasks": sum(len(j["tasks"]) for j in out),
+        "tasks_by_kind": dict(sorted(kinds.items())),
+        "editions": len({j["wiki"] for j in out}),
+    }
+    (OUT / "plan_summary.json").write_text(json.dumps(summary, indent=1))
+    return summary
+
+
+def _dedupe(tasks: list[dict]) -> list[dict]:
+    seen: set[str] = set()
+    out = []
+    for t in tasks:
+        if t["key"] not in seen:
+            seen.add(t["key"])
+            out.append(t)
+    return out
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+def run(sample: int = 0, out: Path = RESULTS, max_pages: int = 0, seed: int = 20261205) -> None:
+    jobs = read_jsonl(PLAN)
+    if sample:  # a dry run: pages drawn at random until ``sample`` links, each kind present
+        rng = random.Random(seed)
+        pool = [j for j in jobs if j["exists"]]
+        rng.shuffle(pool)
+        chosen, n = [], 0
+        for pri in (0, 1, 2, 0, 1, 2, 0, 0, 1, 2):
+            pick = next((j for j in pool if j["priority"] == pri and j not in chosen), None)
+            if pick and n < sample:
+                chosen.append(pick)
+                n += len(pick["tasks"])
+        jobs = chosen
+    done = {(r["wiki"], r["page_id"]) for r in read_jsonl(out)}
+    client = Client(
+        LOG,
+        limits=Limits(max_calls=BUDGET, max_bytes=10**12, kinds=("action",)),
+        since=SINCE,
+        respect_quiet=True,
+    )
+    pages = 0
+    errors_in_row = 0
+    start = time.monotonic()
+    calls_start = client.used()[0]
+    for jb in jobs:
+        if (jb["wiki"], jb["page_id"]) in done:
+            continue
+        if max_pages and pages >= max_pages:
+            break
+        tasks = [linkhistory.Task(**t) for t in jb["tasks"]]
+        t0 = time.monotonic()
+        counting = linkhistory.Counting(client)
+        line = {"wiki": jb["wiki"], "page_id": jb["page_id"], "priority": jb["priority"]}
+        try:
+            if not jb["exists"]:
+                results = [
+                    linkhistory.Result(
+                        t.key,
+                        add_status="page_missing",
+                        remove_status="page_missing" if t.gone else "",
+                        removal_type="article_deleted" if t.gone else "",
+                    )
+                    for t in tasks
+                ]
+            else:
+                results = linkhistory.run_page(counting, jb["host"], jb["page_id"], tasks)
+            line["results"] = [r.as_dict() for r in results]
+            errors_in_row = 0
+        except BudgetExceeded as exc:
+            print(f"Stopped: {exc}", flush=True)
+            break
+        except SourceBlocked as exc:
+            print(f"Stopped: {exc}", flush=True)
+            break
+        except (ApiError, KeyError, ValueError, RuntimeError) as exc:
+            line["error"] = f"{type(exc).__name__}: {getattr(exc, 'code', '') or exc}"[:200]
+            errors_in_row += 1
+        line.update(calls=counting.calls, seconds=round(time.monotonic() - t0, 2), at=now_utc())
+        with out.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line, sort_keys=True) + "\n")
+        pages += 1
+        if pages % 50 == 0 or sample:
+            used = client.used()[0]
+            rate = (used - calls_start) / max(1e-9, (time.monotonic() - start) / 60)
+            print(
+                f"{now_utc()} pages {pages} (+{len(done)} before) calls {used:,} "
+                f"({rate:.0f}/min) last {jb['wiki']} {jb['page_id']}: "
+                + ", ".join(
+                    f"{r['add_status']}/{r['remove_status'] or '-'}/{r['removal_type'] or '-'}"
+                    for r in line.get("results", [])
+                )[:300]
+                + (f" ERROR {line['error']}" if "error" in line else ""),
+                flush=True,
+            )
+        if errors_in_row >= 20:
+            print("Stopped: 20 pages in a row ended in an error.", flush=True)
+            break
+
+
+def status(path: Path = RESULTS) -> dict:
+    lines = read_jsonl(path)
+    res = [r for line in lines for r in line.get("results", [])]
+    out = {
+        "pages_done": len(lines),
+        "pages_with_error": sum("error" in x for x in lines),
+        "links_done": len(res),
+        "calls": sum(x.get("calls", 0) for x in lines),
+        "calls_per_link": round(sum(x.get("calls", 0) for x in lines) / max(1, len(res)), 2),
+        "add_status": dict(Counter(r["add_status"] for r in res)),
+        "remove_status": dict(Counter(r["remove_status"] for r in res if r["remove_status"])),
+        "removal_type": dict(Counter(r["removal_type"] for r in res if r["removal_type"])),
+        "errors": dict(Counter(x["error"].split(":")[0] for x in lines if "error" in x)),
+    }
+    plan_pages = len(read_jsonl(PLAN))
+    out["pages_left"] = plan_pages - len({(x["wiki"], x["page_id"]) for x in lines})
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("plan")
+    r = sub.add_parser("run")
+    r.add_argument("--sample", type=int, default=0)
+    r.add_argument("--out", default=str(RESULTS))
+    r.add_argument("--max-pages", type=int, default=0)
+    s = sub.add_parser("status")
+    s.add_argument("--file", default=str(RESULTS))
+    args = ap.parse_args()
+    if args.cmd == "plan":
+        print(json.dumps(plan(), indent=1))
+    elif args.cmd == "run":
+        run(sample=args.sample, out=Path(args.out), max_pages=args.max_pages)
+    else:
+        print(json.dumps(status(Path(args.file)), indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
