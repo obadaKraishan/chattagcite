@@ -232,3 +232,53 @@ def test_unknown_namespace_is_counted_not_listed() -> None:
     snaps = [{"wiki": "xxwiki", "snapshot": date(2026, 3, 1), "rows_total": 9}]
     (count,) = tables.build_counts(rows, pages, snaps)
     assert count["namespace"] is None and count["links"] == 1
+
+
+def test_user_page_urls_are_counted_never_listed() -> None:
+    from chattagcite import privacy
+
+    names = privacy.names_by_host({"en.wikipedia.org": ["User", "User talk"]})
+    user_url = "https://en.wikipedia.org/wiki/User:Zz_invented?utm_source=chatgpt.com"
+    with pytest.raises(tables.TableError, match="user page"):
+        tables.validate("link_snapshots", [snap_row(url=user_url)], names)
+    with pytest.raises(tables.TableError, match="names unknown"):
+        tables.validate(
+            "link_snapshots",
+            [snap_row(url="https://de.wikipedia.org/wiki/Benutzer:Zz?utm_source=chatgpt.com")],
+            names,
+        )
+    raw = {
+        "run": "20260301",
+        "wiki": "xxwiki",
+        "page_id": 10,
+        "url": user_url,
+        "host": "en.wikipedia.org",
+        "tags": "chatgpt",
+        "placement": "first_param",
+        "wrapper": "none",
+        "exact_case": True,
+        "el_id": 5,
+    }
+    pages = {("xxwiki", 10): {"ns": 0, "title": "T"}}
+    assert tables.build_link_snapshots([raw], pages, names) == []
+    assert len(tables.build_link_snapshots([raw], pages)) == 1
+    compare = [
+        {
+            "rev_id": 7,
+            "status": "ok",
+            "timestamp": "2026-03-02T00:00:00Z",
+            "page_id": 10,
+            "namespace": 0,
+            "title": "T",
+            "added": [
+                {
+                    "url": user_url,
+                    "host": "en.wikipedia.org",
+                    "tag": "chatgpt",
+                    "placement": "first_param",
+                    "wrapper": "none",
+                }
+            ],
+        }
+    ]
+    assert tables.build_filter_additions(compare, [], set(), names) == []

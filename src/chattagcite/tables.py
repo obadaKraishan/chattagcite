@@ -22,8 +22,11 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from chattagcite import models
+from chattagcite import models, privacy
 from chattagcite.backfill import read_manifest
+
+#: The user-namespace names of the wikis that tagged URLs point at (from each wiki's siteinfo).
+NAMES_FILE = Path("data/interim/siteinfo/user_namespaces.json")
 
 # -- validation and writing -----------------------------------------------------------------
 
@@ -32,8 +35,16 @@ class TableError(ValueError):
     """A table failed its checks."""
 
 
-def validate(name: str, rows: Iterable[dict[str, Any]]) -> list[models.Row]:
-    """Every row through its model, then the key and column checks; the rows as models."""
+def validate(
+    name: str,
+    rows: Iterable[dict[str, Any]],
+    names: dict[str, frozenset[str]] | None = None,
+) -> list[models.Row]:
+    """Every row through its model, then the key and column checks; the rows as models.
+
+    With ``names`` (user-namespace names by wiki host), a row whose URL points at a user page
+    is refused, and so is a URL to a wiki whose user-namespace names are not known.
+    """
     model = models.TABLES[name]
     bad = models.FORBIDDEN_COLUMNS & set(model.model_fields)
     if bad:  # pragma: no cover - a guard on the models themselves
@@ -44,6 +55,15 @@ def validate(name: str, rows: Iterable[dict[str, Any]]) -> list[models.Row]:
             out.append(model(**row))
         except Exception as exc:
             raise TableError(f"{name} row {i}: {exc}") from exc
+    if names is not None and "url" in model.model_fields:
+        for i, obj in enumerate(out):
+            url = obj.url  # type: ignore[attr-defined]
+            try:
+                user = privacy.is_user_page_url(url, names)
+            except privacy.UnknownNamespaces as exc:
+                raise TableError(f"{name} row {i}: user-namespace names unknown for {exc}") from exc
+            if user:
+                raise TableError(f"{name} row {i}: the URL points at a user page")
     key = models.KEYS[name]
     seen: set[tuple] = set()
     for obj in out:
@@ -267,16 +287,23 @@ def _title(pages: Pages, wiki: str, page_id: int) -> str:
     return p.get("title") or ""
 
 
-def build_link_snapshots(rows: list[dict[str, Any]], pages: Pages) -> list[dict[str, Any]]:
+def build_link_snapshots(
+    rows: list[dict[str, Any]],
+    pages: Pages,
+    names: dict[str, frozenset[str]] | None = None,
+) -> list[dict[str, Any]]:
     """The rows outside the user namespaces, with namespace and title.
 
     A row whose namespace is unknown (a page that no longer exists and that no dump read lists)
-    is counted, never listed: it might be a user page.
+    is counted, never listed: it might be a user page. So is a row whose URL points at a user
+    page (its URL holds a username).
     """
     out = []
     for r in rows:
         ns = _ns(pages, r["wiki"], r["page_id"])
         if ns is None or ns in models.USER_NAMESPACES:
+            continue
+        if names is not None and privacy.is_user_page_url(r["url"], names):
             continue
         out.append(
             {
@@ -399,9 +426,13 @@ def build_counts(
 
 
 def build_filter_additions(
-    compare: list[dict[str, Any]], abuselog: list[dict[str, Any]], change_tag_revs: set[int]
+    compare: list[dict[str, Any]],
+    abuselog: list[dict[str, Any]],
+    change_tag_revs: set[int],
+    names: dict[str, frozenset[str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """One row per tagged link added by a revision that filter 1346 caught."""
+    """One row per tagged link added by a revision that filter 1346 caught (a link whose URL
+    points at a user page is counted in the summaries, never listed)."""
     action: dict[int, str] = {}
     for h in abuselog:
         if h.get("revid"):
@@ -415,6 +446,8 @@ def build_filter_additions(
             continue
         user_page = e["namespace"] in models.USER_NAMESPACES
         for a in e["added"]:
+            if names is not None and privacy.is_user_page_url(a["url"], names):
+                continue
             out.append(
                 {
                     "rev_id": None if user_page else rev,
@@ -456,12 +489,18 @@ def _dedupe_user_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def build_all(
-    raw: Path, pages_dir: Path, filter_dir: Path, out: Path, page_dumps: Path | None = None
+    raw: Path,
+    pages_dir: Path,
+    filter_dir: Path,
+    out: Path,
+    page_dumps: Path | None = None,
+    names_file: Path = NAMES_FILE,
 ) -> dict[str, int]:
     snapshots = build_snapshots(raw)
     rows = raw_rows(raw, snapshots)
     pages = read_pages(pages_dir, page_dumps)
-    link_snapshots = build_link_snapshots(rows, pages)
+    names = privacy.load_names(names_file)
+    link_snapshots = build_link_snapshots(rows, pages, names)
     tables: dict[str, list[dict[str, Any]]] = {
         "snapshots": snapshots,
         "link_snapshots": link_snapshots,
@@ -479,11 +518,11 @@ def build_all(
             col = pq.read_table(ct[0], columns=["rev_id"]).column("rev_id").to_pylist()
             revs = {r for r in col if r is not None}
         tables["enwiki_filter_additions"] = build_filter_additions(
-            read_manifest(compare_path), read_manifest(filter_dir / "abuselog.jsonl"), revs
+            read_manifest(compare_path), read_manifest(filter_dir / "abuselog.jsonl"), revs, names
         )
     sizes = {}
     for name, rows_ in tables.items():
-        write(name, validate(name, rows_), out)
+        write(name, validate(name, rows_, names), out)
         sizes[name] = len(rows_)
     return sizes
 
@@ -510,8 +549,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(sizes))
     else:
+        names = privacy.load_names(NAMES_FILE)
         for path in sorted(Path(args.folder).glob("*.parquet")):
-            n = len(validate(path.stem, read(path)))
+            n = len(validate(path.stem, read(path), names))
             print(f"{path.stem}: {n} rows valid")
     return 0
 
