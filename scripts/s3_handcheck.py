@@ -1,17 +1,14 @@
-"""The hand check of the removal types: a stratified sample for a person to label, and the
-agreement between the rules and the labels.
+"""The blind hand check of the removal types: the workbook for a person, the key apart, and
+the agreement.
 
     python scripts/s3_handcheck.py make [--n 100 --seed 20261205]
-    python scripts/s3_handcheck.py score SHEET.csv
+    python scripts/s3_handcheck.py score
 
-``make`` draws removals whose revision was found, about equally from each type a diff can show
-(``article_deleted`` has no public diff and ``unknown`` no revision), with a fixed seed. Each
-row holds the edition, the diff's link, the tagged link's host and URL (to find it in the
-diff), the rule's type, and empty columns for the person's type and a note. No page text and no
-account: the person opens each diff in a browser.
-
-``score`` reads the labelled sheet and writes, per type, how many rows the person labelled and
-how many agree, the confusion table, and Cohen's kappa.
+``make`` draws removals whose rules' type is known, about equally from each type, with a fixed
+seed, from the history results written with the final rules; it writes
+reports/handcheck/removal_handcheck.xlsx (no rules' types, shuffled rows) and the key,
+data/interim/s3/handcheck_key.csv. ``score`` reads the person's labels from the workbook and
+writes the agreement to data/interim/s3/results/handcheck_agreement.json.
 """
 
 from __future__ import annotations
@@ -19,107 +16,100 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import random
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
-OUT = Path("reports/handcheck")
+from chattagcite import handcheck
+from chattagcite.handcheck import Removal
+from chattagcite.tables import filter_key, read
+
+BOOK = Path("reports/handcheck/removal_handcheck.xlsx")
+KEY = Path("data/interim/s3/handcheck_key.csv")
 RESULTS = Path("data/interim/s3/results")
 HISTORY = Path("data/interim/history/results.jsonl")
 PLAN = Path("data/interim/history/plan.jsonl")
-TYPES = ("tag_stripped", "revert", "citation_removed", "section_removed", "article_redirected")
-ALL_TYPES = (*TYPES, "article_deleted", "unknown")
-FIELDS = ["row", "edition", "diff", "link_host", "link_url", "rule_type", "your_type", "note"]
+TABLES = Path("data/interim/tables")
+#: Results written from this time on use the final removal rules.
+RULES_SINCE = Path("data/interim/history/rules_v2_since.txt")
+
+GUIDE = [
+    "Hand check of the removal types",
+    "",
+    "For each row of the Check sheet: open the link, find the tagged link (Cmd+F the tag, or "
+    "the site), and choose the type that fits in the your_type column.",
+    "Check the types in the order below and take the first that fits.",
+    "The link opens the edit that, by the rules, removed the tagged link: a diff, the left side "
+    "before the edit and the right side after. For a deleted article it opens the deletion log "
+    "entry instead.",
+    "sure: yes or no. note: anything worth saying.",
+    "The rows are in random order. The rules' own types are kept in a separate file and compared "
+    "with yours afterwards.",
+    "This workbook holds no usernames and no page text. The pages you open show usernames: "
+    "please don't copy any into a note.",
+    "A tracking tag shows that a link passed through a chatbot's interface. It does not show "
+    "who added the link, or that any text was written by AI.",
+]
 
 
-def removals() -> list[dict]:
-    tasks: dict[str, dict] = {}
-    host: dict[tuple[str, int], str] = {}
+def removals() -> list[Removal]:
+    since = RULES_SINCE.read_text().strip()
+    links = {r["link_id"]: r for r in read(TABLES / "links.parquet")}
+    filt = {}
+    for a in read(TABLES / "enwiki_filter_additions.parquet"):
+        if a["rev_id"] is not None and a["namespace"] == 0:
+            filt[filter_key(a["rev_id"], a["url"])] = a
+    host = {}
     with PLAN.open(encoding="utf-8") as fh:
         for line in fh:
             jb = json.loads(line)
             host[(jb["wiki"], jb["page_id"])] = jb["host"]
-            for t in jb["tasks"]:
-                tasks[t["key"]] = {"wiki": jb["wiki"], "page_id": jb["page_id"], "url": t["url"]}
-    out = []
+    latest: dict[tuple[str, int], dict] = {}
     with HISTORY.open(encoding="utf-8") as fh:
         for line in fh:
-            page = json.loads(line)
-            for r in page.get("results", []):
-                if r.get("removed_rev") and r.get("removal_type") in TYPES:
-                    t = tasks[r["key"]]
-                    out.append(
-                        {
-                            **t,
-                            "host": host[(t["wiki"], t["page_id"])],
-                            "removed_rev": r["removed_rev"],
-                            "rule_type": r["removal_type"],
-                        }
-                    )
-    # one row per removing revision and URL (the same link on a page found twice)
-    seen: set[tuple] = set()
-    uniq = []
-    for r in out:
-        k = (r["wiki"], r["removed_rev"], r["url"])
-        if k not in seen:
-            seen.add(k)
-            uniq.append(r)
-    return uniq
-
-
-def allocate(sizes: dict[str, int], n: int) -> dict[str, int]:
-    """About n/len(sizes) from each type; a type with fewer gives the rest to the others."""
-    take = dict.fromkeys(sizes, 0)
-    left = n
-    open_types = [t for t in sizes if sizes[t] > 0]
-    while left > 0 and open_types:
-        share = max(1, left // len(open_types))
-        for t in list(open_types):
-            add = min(share, sizes[t] - take[t], left)
-            take[t] += add
-            left -= add
-            if take[t] >= sizes[t]:
-                open_types.remove(t)
-            if left == 0:
-                break
-    return take
+            d = json.loads(line)
+            latest[(d["wiki"], d["page_id"])] = d
+    out = []
+    for (wiki, page_id), d in latest.items():
+        if d.get("at", "") < since:
+            continue
+        for r in d.get("results", []):
+            t = r.get("removal_type")
+            if t not in handcheck.RULE_TYPES:
+                continue
+            src = links.get(r["key"])
+            source = "snapshot"
+            if src is None:
+                src, source = filt.get(r["key"]), "filter_route"
+            if src is None:
+                continue
+            out.append(
+                Removal(
+                    wiki=wiki,
+                    host=host[(wiki, page_id)],
+                    page_id=page_id,
+                    url=src["url"],
+                    tag=src["tag"],
+                    rule_type=t,
+                    rev_id=r.get("removed_rev"),
+                    title=src.get("title") or "",
+                    source=source,
+                )
+            )
+    return out
 
 
 def make(n: int, seed: int) -> dict:
-    rows = removals()
-    by_type: dict[str, list[dict]] = defaultdict(list)
-    for r in sorted(rows, key=lambda r: (r["wiki"], r["removed_rev"], r["url"])):
-        by_type[r["rule_type"]].append(r)
-    take = allocate({t: len(by_type[t]) for t in TYPES}, n)
-    rng = random.Random(seed)
-    chosen = []
-    for t in TYPES:
-        chosen += rng.sample(by_type[t], take[t])
-    rng.shuffle(chosen)
-    OUT.mkdir(parents=True, exist_ok=True)
-    sheet = OUT / "removal_handcheck.csv"
-    with sheet.open("w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=FIELDS)
-        w.writeheader()
-        for i, r in enumerate(chosen, 1):
-            w.writerow(
-                {
-                    "row": i,
-                    "edition": r["wiki"],
-                    "diff": f"https://{r['host']}/w/index.php?diff={r['removed_rev']}",
-                    "link_host": r["url"].split("/")[2] if "//" in r["url"] else "",
-                    "link_url": r["url"],
-                    "rule_type": r["rule_type"],
-                    "your_type": "",
-                    "note": "",
-                }
-            )
+    pool = removals()
+    chosen, take = handcheck.draw(pool, n, seed)
+    handcheck.write_workbook(chosen, BOOK, GUIDE)
+    handcheck.write_key(chosen, KEY)
     summary = {
-        "removals_found": len(rows),
-        "by_type": {t: len(by_type[t]) for t in TYPES},
-        "sample": take,
-        "sample_editions": dict(Counter(r["wiki"] for r in chosen).most_common()),
+        "removals_available": dict(Counter(r.rule_type for r in pool)),
+        "sample_by_rule_type": take,
+        "rows": len(chosen),
+        "sample_editions": dict(Counter(r.wiki for r in chosen).most_common()),
+        "sample_sources": dict(Counter(r.source for r in chosen)),
         "seed": seed,
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -127,38 +117,13 @@ def make(n: int, seed: int) -> dict:
     return summary
 
 
-def kappa(pairs: list[tuple[str, str]]) -> float | None:
-    """Cohen's kappa of (rule, person) labels."""
-    n = len(pairs)
-    if not n:
-        return None
-    po = sum(a == b for a, b in pairs) / n
-    ra = Counter(a for a, _ in pairs)
-    rb = Counter(b for _, b in pairs)
-    pe = sum(ra[k] * rb[k] for k in set(ra) | set(rb)) / (n * n)
-    return None if pe == 1 else round((po - pe) / (1 - pe), 3)
-
-
-def score(path: Path) -> dict:
-    with path.open(newline="", encoding="utf-8") as fh:
-        rows = [r for r in csv.DictReader(fh) if r["your_type"].strip()]
-    pairs = [(r["rule_type"], r["your_type"].strip()) for r in rows]
-    unknown_labels = sorted({b for _, b in pairs if b not in ALL_TYPES})
-    per_type = {}
-    for t in TYPES:
-        sub = [(a, b) for a, b in pairs if a == t]
-        per_type[t] = {"labelled": len(sub), "agree": sum(a == b for a, b in sub)}
-    out = {
-        "labelled": len(pairs),
-        "agree": sum(a == b for a, b in pairs),
-        "kappa": kappa(pairs),
-        "by_rule_type": per_type,
-        "confusion": {f"{a} -> {b}": c for (a, b), c in sorted(Counter(pairs).items())},
-        "labels_outside_the_types": unknown_labels,
-    }
+def score() -> dict:
+    with KEY.open(newline="", encoding="utf-8") as fh:
+        key = list(csv.DictReader(fh))
+    res = handcheck.score(handcheck.read_labels(BOOK), key)
     RESULTS.mkdir(parents=True, exist_ok=True)
-    (RESULTS / "handcheck_agreement.json").write_text(json.dumps(out, indent=1))
-    return out
+    (RESULTS / "handcheck_agreement.json").write_text(json.dumps(res, indent=1))
+    return res
 
 
 def main() -> int:
@@ -167,10 +132,9 @@ def main() -> int:
     m = sub.add_parser("make")
     m.add_argument("--n", type=int, default=100)
     m.add_argument("--seed", type=int, default=20261205)
-    s = sub.add_parser("score")
-    s.add_argument("sheet")
+    sub.add_parser("score")
     args = ap.parse_args()
-    res = make(args.n, args.seed) if args.cmd == "make" else score(Path(args.sheet))
+    res = make(args.n, args.seed) if args.cmd == "make" else score()
     print(json.dumps(res, indent=1))
     return 0
 
