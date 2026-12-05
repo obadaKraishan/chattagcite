@@ -130,8 +130,7 @@ def explain_en(client: Client) -> dict:
         "srnamespace": "0",
         "srlimit": "500",
         "srprop": "",
-        "srsort": "none",
-    }
+    }  # the default order: with srsort=none the pages of results overlap
     while True:
         data = client.action(host, params)
         titles |= {p["title"] for p in data["query"]["search"]}
