@@ -163,7 +163,8 @@ def kary_search(
 #: are added from its interface messages).
 REVERT_WORDS = re.compile(
     r"(?<!\w)(?:revert(?:ed|ing|s)?|rvv?|undid|undo(?:ne)?|restor(?:e|ed|ing)|"
-    r"roll(?:ed)?[ -]?back|rollback)(?!\w)",
+    r"roll(?:ed)?[ -]?back|rollback|"
+    r"prev(?:ious)?\.?\s+(?:rev(?:ision)?s?|versions?|ver)\.?)(?!\w)",
     re.I,
 )
 #: The interface messages of the undo and rollback summaries.
@@ -288,36 +289,87 @@ def _prose(line: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _kept(piece: str, after_lines: list[str]) -> bool:
-    """Whether ``piece`` (prose) is still in the text, word for word or nearly."""
+#: A paragraph stayed when at least this share of its old words are still there, in order, in
+#: one line of the text after: it may have been expanded or rewritten around them.
+KEPT_SHARE = 0.6
+#: Words: runs of letters and digits, and each Chinese, Japanese or Korean character alone
+#: (those scripts do not separate words with spaces).
+_CJK = "\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af"
+_WORD = re.compile(rf"[{_CJK}]|[^\W_{_CJK}]+")
+_MARK = "\x00"
+
+
+def words(text: str) -> list[str]:
+    return [w.casefold() for w in _WORD.findall(text)]
+
+
+def containment(old: str, new: str) -> float:
+    """The share of ``old``'s words that are in ``new``, in the same order."""
     from difflib import SequenceMatcher
 
-    joined = "\n".join(after_lines)
-    if piece in joined:
+    a, b = words(old), words(new)
+    if not a:
+        return 0.0
+    sm = SequenceMatcher(None, a, b, autojunk=False)
+    return sum(m.size for m in sm.get_matching_blocks()) / len(a)
+
+
+def _kept(piece: str, after_lines: list[str]) -> bool:
+    """Whether the paragraph ``piece`` (prose) is still in the text: word for word, or most of
+    its words, in order, in one line."""
+    if piece in "\n".join(after_lines):
         return True
+    old = words(piece)
+    need = KEPT_SHARE * len(old)
     for line in after_lines:
         prose = _prose(line)
         if not prose:
             continue
-        sm = SequenceMatcher(None, piece, prose, autojunk=False)
-        if sm.real_quick_ratio() >= 0.6 and sm.quick_ratio() >= 0.6 and sm.ratio() >= 0.6:
+        present = set(words(prose))
+        if sum(w in present for w in old) < need:  # a quick bound before the alignment
+            continue
+        if containment(piece, prose) >= KEPT_SHARE:
             return True
     return False
+
+
+def _link_at(text: str, url: str) -> int | None:
+    found = [i for n in needles(url) if (i := text.find(n)) >= 0]
+    return min(found) if found else None
+
+
+def _cut_citation(before: str, url: str) -> tuple[list[str], int] | None:
+    """The lines of ``before`` with the citation that holds the link cut out, and the index of
+    the line it was in. A reference (``<ref>...</ref>``, over one line or several) is the
+    citation when it holds the link; otherwise the link's own line is the place."""
+    pos = _link_at(before, url)
+    if pos is None:
+        return None
+    for m in _REF.finditer(before):
+        if m.start() <= pos < m.end():
+            cut = before[: m.start()] + _MARK + before[m.end() :]
+            lines = cut.splitlines()
+            return lines, next(i for i, x in enumerate(lines) if _MARK in x)
+    lines = before.splitlines()
+    hit = next((i for i, x in enumerate(lines) if has_link(x, url)), None)
+    return None if hit is None else (lines, hit)
 
 
 def block_removed(before: str, after: str, url: str) -> bool:
     """Whether the paragraph or list that held the link went with it.
 
-    The line that held the link is read without its references and templates: when its own
-    prose is long enough, it decides; when the line is little more than the citation (a list
-    item, a line of references), the lines next to it decide.
+    The citation that holds the link (its whole reference, over one line or several) is cut
+    out, and the line it was in is read without its other references and templates: when its
+    own prose is long enough, it decides (most of its words still there, in order, mean the
+    paragraph stayed); when the line is little more than the citation (a list item), the lines
+    next to it decide.
     """
-    lines = before.splitlines()
-    hit = next((i for i, x in enumerate(lines) if has_link(x, url)), None)
-    if hit is None:
+    got = _cut_citation(before, url)
+    if got is None:
         return False
+    lines, hit = got
     after_lines = [x for x in after.splitlines() if x.strip()]
-    prose = _prose(lines[hit])
+    prose = _prose(lines[hit].replace(_MARK, " "))
     if len(prose) >= MIN_PROSE:
         return not _kept(prose, after_lines)
     near = []

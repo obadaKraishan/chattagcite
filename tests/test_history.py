@@ -126,3 +126,57 @@ def test_paragraph_list_and_order_rules() -> None:
     assert history.removal_type(para, "#REDIRECT [[Y]]", URL, tagged) == "article_redirected"
     old = history.Rev(9, 8, "2026-06-01T00:00:00Z", 10, -5, (), "h3")
     assert history.removal_type(para, no_para, URL, old, None, frozenset({"h3"})) == "revert"
+
+
+def test_containment_keeps_an_expanded_or_rewritten_paragraph() -> None:
+    rev = _rev()
+    old = (
+        "The bridge opened in 1932 after four years of work and carried the main road across "
+        f"the valley.<ref>{{{{cite web |url={URL}}}}}</ref>"
+    )
+    expanded = (
+        "The bridge, designed by a regional office, opened in 1932 after four years of work "
+        "and carried the main road across the wide valley until a new crossing was built in "
+        "1988.<ref>{{cite book |title=Bridges}}</ref>"
+    )
+    before = f"Intro.\n\n{old}\n\nNext."
+    assert history.removal_type(before, f"Intro.\n\n{expanded}\n\nNext.", URL, rev) == (
+        "citation_removed"
+    )
+    rewritten = "A ferry served the valley for decades before any fixed crossing existed there."
+    assert history.removal_type(before, f"Intro.\n\n{rewritten}\n\nNext.", URL, rev) == (
+        "section_removed"
+    )
+    assert history.containment("a b c d e", "x a b y c d z e") == 1.0
+    assert history.containment("a b c d e", "e d c b a") == 0.2
+    assert history.containment("", "a") == 0.0
+    # Chinese, Japanese and Korean text is compared character by character
+    assert history.words("橋は1932年に開通した") == [
+        "橋",
+        "は",
+        "1932",
+        "年",
+        "に",
+        "開",
+        "通",
+        "し",
+        "た",
+    ]
+    assert history.containment("大桥于1932年通车", "这座大桥于1932年正式通车") == 1.0
+
+
+def test_a_multiline_reference_is_the_citation() -> None:
+    rev = _rev()
+    ref = (
+        "<ref>Sources:\n# [https://a.org/1?utm_source=chatgpt.com One]\n"
+        f"# [{URL} Two]\n# [https://c.org/3?utm_source=chatgpt.com Three]\n</ref>"
+    )
+    before = f"== Early life ==\nShe was born in the north of the country in 1901.{ref} More.\n"
+    after = "== Early life ==\nShe was born in the north of the country in 1901. More.\n"
+    assert history.removal_type(before, after, URL, rev) == "citation_removed"
+    # the sentence went with its reference: a removed paragraph
+    gone = "== Early life ==\nShe grew up abroad and returned later in life.\n"
+    assert history.removal_type(before, gone, URL, rev) == "section_removed"
+    # a list in the text (not in a reference) that goes as a whole is still a section
+    items = f"== Links ==\n* [{URL} One]\n* [https://b.org/two Two]\n* [https://c.org/3 Three]"
+    assert history.removal_type(items, "== Links ==\n", URL, rev) == "section_removed"

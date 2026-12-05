@@ -299,7 +299,17 @@ def test_revert_words_and_message_phrases() -> None:
     assert history.summary_says_revert("Restored the lead") is True
     assert history.summary_says_revert("Rolled back") is True
     assert history.summary_says_revert("removed dead link; driver update") is False
-    assert history.summary_says_revert("previous version", ["vorige versie"]) is False
+    assert history.summary_says_revert("copyedit", ["vorige versie"]) is False
+    for yes in (
+        "Replaced the lead with prev rev",
+        "back to previous revision",
+        "restored previous version",
+        "prev. version",
+        "previous revisions were better",
+    ):
+        assert history.summary_says_revert(yes) is True, yes
+    for no in ("previously reviewed", "previous reviewer's comments", "prevent vandalism"):
+        assert history.summary_says_revert(no) is False, no
     assert history.message_phrase("$1 $2") is None
     assert history.message_phrase("{{GENDER:$2|Undid}} revision $1 by [[User:$2|$2]]") == (
         "revision"
