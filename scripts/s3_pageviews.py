@@ -43,8 +43,9 @@ API = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article"
 
 
 def other_batch_running() -> bool:
-    """Whether another project's Wikimedia batch is running (batches then go one at a time)."""
-    out = subprocess.run(["pgrep", "-f", "cancerpulse"], capture_output=True, text=True)
+    """Whether another project's Wikimedia batch is running (batches then go one at a time):
+    CancerPulse's command-line tool, which runs its Wikimedia batches."""
+    out = subprocess.run(["pgrep", "-f", "bin/cancerpulse "], capture_output=True, text=True)
     return bool(out.stdout.strip())
 
 
