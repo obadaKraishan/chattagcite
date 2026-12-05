@@ -12,7 +12,7 @@ several revisions per call (a k-ary search) to save calls.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -159,6 +159,48 @@ def kary_search(
     return hi, rounds
 
 
+#: Words that mark a revert in an edit summary (each edition's own undo and rollback summaries
+#: are added from its interface messages).
+REVERT_WORDS = re.compile(
+    r"(?<!\w)(?:revert(?:ed|ing|s)?|rvv?|undid|undo(?:ne)?|restor(?:e|ed|ing)|"
+    r"roll(?:ed)?[ -]?back|rollback)(?!\w)",
+    re.I,
+)
+#: The interface messages of the undo and rollback summaries.
+REVERT_MESSAGES = (
+    "undo-summary",
+    "undo-summary-anon",
+    "undo-summary-username-hidden",
+    "revertpage",
+    "revertpage-nouser",
+    "revertpage-anon",
+)
+
+
+def message_phrase(text: str) -> str | None:
+    """The longest literal phrase of an interface message: its placeholders, links and
+    templates cut out (``Undid revision`` of "Undid revision $1 by [[...]]"); None when no
+    phrase of 6 characters or more is left."""
+    for _ in range(3):
+        text = re.sub(r"\{\{[^{}]*\}\}", "\x00", text)
+    text = re.sub(r"\[\[[^\]]*\]\]|\$\d+", "\x00", text)
+    parts = [x.strip(" ()[]:;,.-\u2013\u2014") for x in text.split("\x00")]
+    best = max(parts, key=len, default="")
+    return best if len(best) >= 6 else None
+
+
+def summary_says_revert(summary: str | None, phrases: Iterable[str] = ()) -> bool | None:
+    """Whether an edit summary marks the edit as an undo or a revert (None when hidden).
+
+    The summary is read here and nothing of it is returned but the answer."""
+    if summary is None:
+        return None
+    if REVERT_WORDS.search(summary):
+        return True
+    low = summary.casefold()
+    return any(ph.casefold() in low for ph in phrases)
+
+
 #: A redirect in any language: ``#`` and the magic word, then a link (``#REDIRECT [[X]]``,
 #: ``#ПЕРЕНАПРАВЛЕНИЕ [[X]]``, ``#WEITERLEITUNG [[X]]``...).
 _REDIRECT = re.compile(r"\A\s*#[^\s\[\]]+\s*:?\s*\[\[")
@@ -201,8 +243,8 @@ def removal_type(
     citation_removed the link went while the text around it stays
     unknown          a text is hidden
 
-    Edit summaries are never read, so a revert announced only in its summary, made without the
-    undo or rollback buttons and not restoring an earlier version exactly, is typed by its text.
+    A revert that only its summary announces is found after this, from the removing edit's
+    summary (``linkhistory.Summaries``), the one summary ever requested.
     """
     if before is None or after is None:
         return "unknown"

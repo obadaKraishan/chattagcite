@@ -69,7 +69,11 @@ def q(values: list[float]) -> dict:
 def main() -> int:
     links = [r for r in read(TABLES / "links.parquet") if r["namespace"] == 0]
     adds = read(TABLES / "enwiki_filter_additions.parquet")
-    hist_lines = [json.loads(x) for x in HISTORY.open(encoding="utf-8")]
+    every_line = [json.loads(x) for x in HISTORY.open(encoding="utf-8")]
+    latest_line: dict[tuple[str, int], dict] = {}
+    for line in every_line:  # a page worked on again replaces its earlier line
+        latest_line[(line["wiki"], line["page_id"])] = line
+    hist_lines = list(latest_line.values())
     history = read_history(HISTORY)
     OUT.mkdir(parents=True, exist_ok=True)
 
@@ -269,10 +273,14 @@ def main() -> int:
         "pages": len(hist_lines),
         "pages_with_error": sum("error" in x for x in hist_lines),
         "tasks": len(res),
-        "calls": sum(x.get("calls", 0) for x in hist_lines),
+        "calls": sum(x.get("calls", 0) for x in every_line),
+        "result_lines": len(every_line),
         "add_status": dict(Counter(r["add_status"] for r in res)),
         "remove_status": dict(Counter(r["remove_status"] for r in res if r["remove_status"])),
         "removal_type": dict(Counter(r["removal_type"] for r in res if r["removal_type"])),
+        "summary_revert": dict(
+            Counter(str(r.get("summary_revert")) for r in res if r["remove_status"] == "found")
+        ),
         "article_links": len(links),
         "article_links_dated": sum(r["added_at"] is not None for r in links),
         "article_links_dated_new": sum(

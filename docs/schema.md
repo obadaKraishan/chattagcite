@@ -109,14 +109,15 @@ Key: `link_id`. The history covers article links (namespace 0); its method is in
 |---|---|
 | `article_deleted` | the page no longer exists |
 | `article_redirected` | the page became a redirect (in any language) |
-| `revert` | the removing edit carries `mw-undo`, `mw-rollback` or `mw-manual-revert`, or its text is an earlier version's (the content hash of the revision before the adding edit, or of any earlier revision listed) |
+| `revert` | the removing edit carries `mw-undo`, `mw-rollback` or `mw-manual-revert`, its text is an earlier version's (the content hash of the revision before the adding edit, or of any earlier revision listed), or its edit summary says it undid or reverted (read in memory; only the yes or no is kept) |
 | `tag_stripped` | the link without the tag, or its address without the query, is in the page as often as before (the citation stayed; this may mean the source was checked) |
 | `section_removed` | a section heading went with the link, or the paragraph or list that held it is gone |
 | `citation_removed` | the link went while the text around it stays (removed, or replaced by another source) |
 | `unknown` | a text is hidden, or the removing revision was not found |
 
-Edit summaries are never read, so a revert announced only in its summary, made without the undo
-or rollback buttons and not restoring an earlier version exactly, gets a type from its text.
+A removing revision's edit summary is the one summary ever requested, and only when the texts
+would decide its type; it is read in memory for an undo or a revert and never kept
+([method §7a](method.md#7a-removal-types-and-the-hand-check)).
 
 No removal is attributed to an account, bot or human. An edit tag that names a tool (for
 example AutoWikiBrowser) may be kept as an edit tag.

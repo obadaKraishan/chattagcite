@@ -1,5 +1,6 @@
 """The page-level history search on invented histories (no real page text)."""
 
+import json
 from typing import Any
 
 from chattagcite import history, linkhistory
@@ -24,7 +25,9 @@ class FakeWiki:
         page_size: int = 3,
         content_page: int = 50,
         times: list[str] | None = None,
+        summaries: dict[int, str | None] | None = None,
     ) -> None:
+        self.summaries = summaries or {}
         self.texts, self.tags, self.missing = texts, tags or {}, missing
         self.times = times or [ts(i) for i in range(len(texts))]
         self.page_size, self.content_page = page_size, content_page
@@ -43,11 +46,33 @@ class FakeWiki:
 
     def action(self, host: str, params: dict) -> Any:
         self.calls.append(params)
-        assert "user" not in params.get("rvprop", "") and "comment" not in params.get("rvprop", "")
+        props = params.get("rvprop", "").split("|")
+        assert "user" not in props and "userid" not in props
+        if "comment" in props:  # only the removing revisions' summaries, by revision id
+            assert params["rvprop"] == "ids|tags|comment" and "revids" in params
         if self.missing:
             return {
                 "query": {"pages": [{"pageid": int(params.get("pageids", 0)), "missing": True}]}
             }
+        if params.get("meta") == "allmessages":
+            assert params.get("uselang") == "content"
+            return {
+                "query": {
+                    "allmessages": [
+                        {"name": "undo-summary", "content": "Zundid edit $1 by [[User:$2|$2]]"},
+                        {"name": "revertpage-anon", "missing": True},
+                    ]
+                }
+            }
+        if "revids" in params and "comment" in params.get("rvprop", ""):
+            assert params["rvprop"] == "ids|tags|comment"
+            revs = []
+            for x in params["revids"].split("|"):
+                text = self.summaries.get(int(x) - 1000, "")
+                r = {"revid": int(x), "tags": []}
+                r.update({"commenthidden": True} if text is None else {"comment": text})
+                revs.append(r)
+            return {"query": {"pages": [{"revisions": revs}]}}
         if "revids" in params:
             ids = [int(x) - 1000 for x in params["revids"].split("|")]
             skip = int(params.get("rvcontinue", 0))
@@ -241,3 +266,41 @@ def test_adding_edit_first_in_the_window_with_an_older_parent() -> None:
     wiki = FakeWiki(page_texts(10, add=2), times=times)
     [res] = linkhistory.run_page(wiki, "xx", 5, [t])
     assert res.add_status == "added_before_earliest"
+
+
+def test_removing_edit_summaries_give_reverts_and_are_not_kept(tmp_path) -> None:
+    cache = tmp_path / "phrases.json"
+    summaries = linkhistory.Summaries(cache)
+    gone = task(add_end=ts(15), gone=True, remove_end=ts(39))
+    for summary, expect, flag in (
+        ("rv unsourced", "revert", True),
+        ("Zundid edit 1021 by Someone", "revert", True),
+        ("copyedit", "citation_removed", False),
+        (None, "citation_removed", None),
+    ):
+        wiki = FakeWiki(page_texts(40, add=8, remove=21), summaries={21: summary})
+        [res] = linkhistory.run_page(wiki, "xx", 5, [gone], summaries)
+        assert (res.removal_type, res.summary_revert) == (expect, flag)
+        asked = [c for c in wiki.calls if "comment" in c.get("rvprop", "")]
+        assert all(c["revids"] == "1021" for c in asked)  # the removing revision only
+        assert all("user" not in c.get("rvprop", "") for c in wiki.calls)
+        if summary:
+            assert summary not in json.dumps(res.as_dict())
+    assert json.loads(cache.read_text()) == {"xx": ["Zundid edit"]}  # phrases, not summaries
+    # a link still present asks for no summary
+    wiki = FakeWiki(page_texts(30, add=17))
+    linkhistory.run_page(wiki, "xx", 5, [task()], linkhistory.Summaries())
+    assert not [c for c in wiki.calls if "comment" in c.get("rvprop", "") or c.get("meta")]
+
+
+def test_revert_words_and_message_phrases() -> None:
+    assert history.summary_says_revert("Reverted 2 edits by X (talk) to last revision") is True
+    assert history.summary_says_revert("rvv") is True
+    assert history.summary_says_revert("Restored the lead") is True
+    assert history.summary_says_revert("Rolled back") is True
+    assert history.summary_says_revert("removed dead link; driver update") is False
+    assert history.summary_says_revert("previous version", ["vorige versie"]) is False
+    assert history.message_phrase("$1 $2") is None
+    assert history.message_phrase("{{GENDER:$2|Undid}} revision $1 by [[User:$2|$2]]") == (
+        "revision"
+    )

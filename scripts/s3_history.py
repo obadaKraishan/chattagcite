@@ -40,6 +40,8 @@ PLAN = OUT / "plan.jsonl"
 RESULTS = OUT / "results.jsonl"
 EDITIONS = Path("data/interim/s1/editions.csv")
 LOG = Path("data/usage_log.csv")
+#: The editions' undo and rollback summary phrases (from their interface messages).
+PHRASES = Path("data/interim/siteinfo/revert_phrases.json")
 #: The session's start: its Action API budget counts from here.
 SINCE = "2026-12-05T13:00:00Z"
 BUDGET = 150_000
@@ -228,6 +230,7 @@ def run(
         since=SINCE,
         respect_quiet=True,
     )
+    summaries = linkhistory.Summaries(PHRASES)
     pages = 0
     errors_in_row = 0
     start = time.monotonic()
@@ -253,7 +256,9 @@ def run(
                     for t in tasks
                 ]
             else:
-                results = linkhistory.run_page(counting, jb["host"], jb["page_id"], tasks)
+                results = linkhistory.run_page(
+                    counting, jb["host"], jb["page_id"], tasks, summaries
+                )
             line["results"] = [r.as_dict() for r in results]
             errors_in_row = 0
         except BudgetExceeded as exc:
@@ -287,15 +292,74 @@ def run(
             break
 
 
+def retype(since: str, until: str) -> dict:
+    """Add the summary check to pages written from ``since`` to ``until`` without it: ask the
+    summaries of their removing revisions (read in memory, yes or no kept) and append each
+    changed page's line again."""
+    from collections import defaultdict as dd
+
+    from chattagcite.linkhistory import Result
+
+    latest: dict[tuple[str, int], dict] = {}
+    for line in read_jsonl(RESULTS):
+        latest[(line["wiki"], line["page_id"])] = line
+    host = {(j["wiki"], j["page_id"]): j["host"] for j in read_jsonl(PLAN)}
+    todo = [
+        line
+        for line in latest.values()
+        if since <= line.get("at", "") < until
+        and any(
+            r["remove_status"] == "found"
+            and r["removal_type"] in linkhistory.TEXT_TYPES
+            and r.get("summary_revert") is None
+            for r in line.get("results", [])
+        )
+    ]
+    by_host: dict[str, list[dict]] = dd(list)
+    for line in todo:
+        by_host[host[(line["wiki"], line["page_id"])]].append(line)
+    client = Client(
+        LOG,
+        limits=Limits(max_calls=BUDGET, max_bytes=10**12, kinds=("action",)),
+        since=SINCE,
+        respect_quiet=True,
+    )
+    summaries = linkhistory.Summaries(PHRASES)
+    changed = Counter()
+    for h, lines in sorted(by_host.items()):
+        results = {id(line): [Result(**r) for r in line["results"]] for line in lines}
+        flat = [r for rs in results.values() for r in rs]
+        counting = linkhistory.Counting(client)
+        linkhistory.apply_summaries(counting, h, flat, summaries)
+        for line in lines:
+            new = [r.as_dict() for r in results[id(line)]]
+            changed["reverts"] += sum(
+                a["removal_type"] != b["removal_type"]
+                for a, b in zip(line["results"], new, strict=True)
+            )
+            out = {**line, "results": new, "at": now_utc(), "retyped": "summaries"}
+            out["calls"] = 0  # the retype's calls are counted in its summary
+            with RESULTS.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(out, sort_keys=True) + "\n")
+        changed["calls"] += counting.calls
+        changed["pages"] += len(lines)
+    return dict(changed)
+
+
 def status(path: Path = RESULTS) -> dict:
-    lines = read_jsonl(path)
+    every = read_jsonl(path)
+    latest: dict[tuple[str, int], dict] = {}
+    for line in every:
+        latest[(line["wiki"], line["page_id"])] = line
+    lines = list(latest.values())
     res = [r for line in lines for r in line.get("results", [])]
     out = {
         "pages_done": len(lines),
         "pages_with_error": sum("error" in x for x in lines),
         "links_done": len(res),
-        "calls": sum(x.get("calls", 0) for x in lines),
-        "calls_per_link": round(sum(x.get("calls", 0) for x in lines) / max(1, len(res)), 2),
+        "calls": sum(x.get("calls", 0) for x in every),
+        "calls_per_link": round(sum(x.get("calls", 0) for x in every) / max(1, len(res)), 2),
+        "lines": len(every),
         "add_status": dict(Counter(r["add_status"] for r in res)),
         "remove_status": dict(Counter(r["remove_status"] for r in res if r["remove_status"])),
         "removal_type": dict(Counter(r["removal_type"] for r in res if r["removal_type"])),
@@ -316,6 +380,9 @@ def main() -> int:
     r.add_argument("--max-pages", type=int, default=0)
     r.add_argument("--redo-status", nargs="*", default=[])
     r.add_argument("--redo-before", default="", help="only pages written before this ISO time")
+    rt = sub.add_parser("retype")
+    rt.add_argument("--since", required=True)
+    rt.add_argument("--until", required=True)
     s = sub.add_parser("status")
     s.add_argument("--file", default=str(RESULTS))
     args = ap.parse_args()
@@ -329,6 +396,8 @@ def main() -> int:
             redo=tuple(args.redo_status),
             redo_before=args.redo_before,
         )
+    elif args.cmd == "retype":
+        print(json.dumps(retype(args.since, args.until), indent=1))
     else:
         print(json.dumps(status(Path(args.file)), indent=1))
     return 0

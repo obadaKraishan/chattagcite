@@ -24,8 +24,10 @@ Windows (all times UTC):
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 from chattagcite import history
@@ -75,10 +77,102 @@ class Result:
     removed_delta: int | None = None
     removed_tags: str = ""
     removal_type: str = ""
+    #: The removing edit's summary marks it as an undo or a revert (None: not asked, or hidden).
+    #: The summary itself is never kept.
+    summary_revert: bool | None = None
     revisions: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+#: Removal types decided by the texts, which a revert's summary overrides.
+TEXT_TYPES = frozenset({"tag_stripped", "section_removed", "citation_removed"})
+
+
+class Summaries:
+    """Whether a removing edit's summary marks it as an undo or a revert.
+
+    The one exception to "never ask for an edit summary": for removing revisions only, the
+    summary is requested with the edit tags, read in memory against English revert words and
+    the edition's own undo and rollback summaries, and only the answer (yes or no) is kept. No
+    user field is requested. The editions' summary phrases come from their interface messages
+    (one call per edition, kept in ``cache``).
+    """
+
+    def __init__(self, cache: Path | None = None) -> None:
+        self.cache = cache
+        self.phrases: dict[str, list[str]] = {}
+        if cache is not None and cache.exists():
+            self.phrases = json.loads(cache.read_text(encoding="utf-8"))
+
+    def phrases_of(self, client: Any, host: str) -> list[str]:
+        if host not in self.phrases:
+            data = client.action(
+                host,
+                {
+                    "meta": "allmessages",
+                    "ammessages": "|".join(history.REVERT_MESSAGES),
+                    "uselang": "content",
+                },
+            )
+            found = []
+            for m in data.get("query", {}).get("allmessages", []):
+                phrase = (
+                    history.message_phrase(m.get("content", "")) if "missing" not in m else None
+                )
+                if phrase and phrase not in found:
+                    found.append(phrase)
+            self.phrases[host] = found
+            if self.cache is not None:
+                self.cache.parent.mkdir(parents=True, exist_ok=True)
+                self.cache.write_text(json.dumps(self.phrases, ensure_ascii=False, indent=1))
+        return self.phrases[host]
+
+    def says_revert(self, client: Any, host: str, revids: list[int]) -> dict[int, bool | None]:
+        """Each revision's answer; the summaries are read here and dropped."""
+        phrases = self.phrases_of(client, host)
+        out: dict[int, bool | None] = {}
+        for i in range(0, len(revids), history.MAX_CONTENT_REVS):
+            chunk = revids[i : i + history.MAX_CONTENT_REVS]
+            data = client.action(
+                host,
+                {
+                    "prop": "revisions",
+                    "revids": "|".join(map(str, chunk)),
+                    "rvprop": "ids|tags|comment",
+                },
+            )
+            for page in data.get("query", {}).get("pages", []):
+                for r in page.get("revisions", []):
+                    summary = None if r.get("commenthidden") else r.get("comment")
+                    out[r["revid"]] = history.summary_says_revert(summary, phrases)
+                    r.pop("comment", None)
+        return out
+
+
+def apply_summaries(
+    client: Any, host: str, results: list[Result], summaries: Summaries
+) -> list[Result]:
+    """Ask the summaries of the removing revisions whose type came from the texts; a revert's
+    summary makes the removal a revert (redirects and reverts by tag or hash are decided
+    before, and a hidden text stays unknown)."""
+    revs = sorted(
+        {
+            r.removed_rev
+            for r in results
+            if r.remove_status == "found" and r.removal_type in TEXT_TYPES and r.removed_rev
+        }
+    )
+    if not revs:
+        return results
+    says = summaries.says_revert(client, host, revs)
+    for r in results:
+        if r.removed_rev in says and r.removal_type in TEXT_TYPES:
+            r.summary_revert = says[r.removed_rev]
+            if says[r.removed_rev]:
+                r.removal_type = "revert"
+    return results
 
 
 class Counting:
@@ -255,7 +349,13 @@ class Page:
         return lo + found
 
 
-def run_page(client: Any, host: str, page_id: int, tasks: list[Task]) -> list[Result]:
+def run_page(
+    client: Any,
+    host: str,
+    page_id: int,
+    tasks: list[Task],
+    summaries: Summaries | None = None,
+) -> list[Result]:
     """Find the adding and removing revisions of each task's link on one page."""
     page = Page(client, host, page_id)
     start = min(t.add_start for t in tasks)
@@ -270,7 +370,10 @@ def run_page(client: Any, host: str, page_id: int, tasks: list[Task]) -> list[Re
             )
             for t in tasks
         ]
-    return [_run_task(page, t) for t in tasks]
+    results = [_run_task(page, t) for t in tasks]
+    if summaries is not None:
+        apply_summaries(client, host, results, summaries)
+    return results
 
 
 def _verify(page: Page, i: int, pred: Callable[[int], bool | None]) -> bool | None:

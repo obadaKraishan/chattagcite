@@ -198,8 +198,8 @@ taken, in this order:
 1. `article_deleted`: the page no longer exists;
 2. `article_redirected`: the text after is a redirect (a `#` magic word and a link, in any
    language);
-3. `revert`: the edit carries a revert tag (undo, rollback, manual revert), or its text is an
-   earlier version's (same content hash);
+3. `revert`: the edit carries a revert tag (undo, rollback, manual revert), its text is an
+   earlier version's (same content hash), or its summary says it undid or reverted (below);
 4. `tag_stripped`: the link without its tag, or its address without the query, is in the page
    as often as before (so a page citing one source twice does not count as stripped when the
    tagged copy goes);
@@ -210,9 +210,16 @@ taken, in this order:
    list item), the lines next to it decide;
 6. `citation_removed`: the link went while the text around it stays.
 
-Edit summaries are never read (no request asks for them), so a revert that only its summary
-announces, made without the undo or rollback buttons and not restoring an earlier version
-exactly, is typed by its text.
+**One narrow exception for summaries.** Edit summaries are otherwise never requested. For a
+removing revision only, and only when its type would come from the texts (rules 4 to 6), its
+summary is requested together with its edit tags (`rvprop=ids|tags|comment`, never a user
+field), read in memory for an undo or a revert, and dropped: only the answer, yes or no, is
+kept, and the summary is never stored, logged or printed. It counts as a revert when it holds
+English revert words (reverted, rv, undid, restored, rollback and their forms) or the
+edition's own undo or rollback summary, taken from its interface messages (`undo-summary`,
+`revertpage` and their variants, in the edition's language: the longest literal phrase of
+each, such as "Undid revision" or "rückgängig gemacht"). A removal whose summary says so is a
+`revert`.
 
 **The hand check is blind.** A person labels about 100 removals, drawn by the rules' type from
 a fixed seed, in a workbook whose rows are shuffled and show no rules' type: each row gives the
@@ -261,7 +268,9 @@ decoded. Its counts and the comparison with the filter route for the same hours 
 
 ## 7d. Privacy
 
-No table holds a person. A user page's title is a username, so a link on a user page is
+No table holds a person. No request asks for a user field, and none asks for an edit summary
+except a removing revision's, read in memory for a yes or no (§7a). A user page's title is a
+username, so a link on a user page is
 counted, never listed, and so is a link whose target is a user page, since its URL holds a
 username; the names of the user namespaces come from each wiki's `siteinfo`, in every language,
 gender form and alias. Rows whose page's namespace stays unknown (a deleted page no dump read
