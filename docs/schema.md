@@ -111,7 +111,7 @@ Key: `link_id`. The history covers article links (namespace 0); its method is in
 | `article_redirected` | the page became a redirect (in any language) |
 | `revert` | the removing edit carries `mw-undo`, `mw-rollback` or `mw-manual-revert`, its text is an earlier version's (the content hash of the revision before the adding edit, or of any earlier revision listed), or its edit summary says it undid or reverted (read in memory; only the yes or no is kept) |
 | `tag_stripped` | the link without the tag, or its address without the query, is in the page as often as before (the citation stayed; this may mean the source was checked) |
-| `section_removed` | a section heading went with the link, or the paragraph or list that held it is gone |
+| `section_removed` | a section heading went with the link, or the paragraph or list that held it is gone (with the whole reference that held the link cut out first, the paragraph stayed when at least 60% of its words are still there, in order, in one line after) |
 | `citation_removed` | the link went while the text around it stays (removed, or replaced by another source) |
 | `unknown` | a text is hidden, or the removing revision was not found |
 

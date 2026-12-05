@@ -204,10 +204,13 @@ taken, in this order:
    as often as before (so a page citing one source twice does not count as stripped when the
    tagged copy goes);
 5. `section_removed`: a section heading went with the link, or the paragraph or list that held
-   it is gone. The line that held the link is read without its references, templates and link
-   targets: when its own words are long enough, they decide (the same or nearly the same words
-   in the text after mean the text stayed); when the line is little more than the citation (a
-   list item), the lines next to it decide;
+   it is gone. The citation is cut out first: the whole reference that holds the link
+   (`<ref>...</ref>`, over one line or several), or else the link itself. The line it was in
+   is then read without its other references, templates and link targets. When its own words
+   are long enough, they decide: the paragraph stayed when at least 60% of its words are still
+   there, in the same order, in one line of the text after, however much was added or rewritten
+   around them (Chinese, Japanese and Korean text is compared character by character). When
+   the line is little more than the citation (a list item), the lines next to it decide;
 6. `citation_removed`: the link went while the text around it stays.
 
 **One narrow exception for summaries.** Edit summaries are otherwise never requested. For a
@@ -215,7 +218,8 @@ removing revision only, and only when its type would come from the texts (rules 
 summary is requested together with its edit tags (`rvprop=ids|tags|comment`, never a user
 field), read in memory for an undo or a revert, and dropped: only the answer, yes or no, is
 kept, and the summary is never stored, logged or printed. It counts as a revert when it holds
-English revert words (reverted, rv, undid, restored, rollback and their forms) or the
+English revert words (reverted, rv, undid, restored, rollback and their forms; previous
+revision, previous version, prev rev) or the
 edition's own undo or rollback summary, taken from its interface messages (`undo-summary`,
 `revertpage` and their variants, in the edition's language: the longest literal phrase of
 each, such as "Undid revision" or "rückgängig gemacht"). A removal whose summary says so is a
