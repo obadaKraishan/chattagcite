@@ -36,13 +36,6 @@ All notable changes to ChatTagCite are listed here. The format follows
 - `data/usage_daily.csv` and `python -m chattagcite.usage`: requests and bytes per day, host,
   kind and status, without paths or query strings.
 
-### Changed
-- `in_first_snapshot` is now `survived_to_first_snapshot`.
-- The usage log is no longer tracked: its query strings can hold page ids of user pages. It
-  stays on the machine that made the requests.
-- The usage log's totals read only the lines added since the last call.
-- Every summary is regenerated from the final tables (`scripts/s3_summaries.py`).
-
 - One request lock for every Wikimedia client on the machine: `WIKIMEDIA_LOCK_FILE`, by default
   in the user's cache folder, with the protocol in `http.py`. Downloads from
   dumps.wikimedia.org hold one of two dump slots and take the lock only to start, so API calls
@@ -82,6 +75,11 @@ All notable changes to ChatTagCite are listed here. The format follows
 - Draft documents: sources and terms, prior art, patterns, schema and method.
 
 ### Changed
+- `in_first_snapshot` is now `survived_to_first_snapshot`.
+- The usage log is no longer tracked: its query strings can hold page ids of user pages. It
+  stays on the machine that made the requests.
+- The usage log's totals read only the lines added since the last call.
+- Every summary is regenerated from the final tables (`scripts/s3_summaries.py`).
 - The schema and the method describe the tables as built; the data will be released under
   CC0 1.0.
 - pydantic and pyarrow are dependencies.
