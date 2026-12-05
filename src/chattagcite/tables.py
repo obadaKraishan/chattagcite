@@ -132,6 +132,20 @@ def read(path: Path) -> list[dict[str, Any]]:
 
 REGIMES: list[dict[str, Any]] = [
     {
+        "regime_id": "chatgpt_search_2024_10",
+        "chatbot": "ChatGPT",
+        "tag": "chatgpt",
+        "start": date(2024, 10, 31),
+        "end": None,
+        "change": "ChatGPT search launches: answers with links to web sources, the links that "
+        "carry utm_source=chatgpt.com. Taken as the start of the chatgpt tag.",
+        "source_url": "https://openai.com/index/introducing-chatgpt-search/",
+        "source_title": "OpenAI, Introducing ChatGPT search (31 Oct 2024)",
+        "source_kind": "primary",
+        "note": "The announcement dates the search feature and its links; it does not mention "
+        "the tag. An adding date before it is flagged as an error to look into.",
+    },
+    {
         "regime_id": "openai_api_tags_2025_03",
         "chatbot": "ChatGPT (OpenAI API)",
         "tag": "chatgpt",
@@ -196,6 +210,31 @@ REGIMES: list[dict[str, Any]] = [
         "note": "'Around September 28th': approximate.",
     },
 ]
+
+
+#: A tag with no start in ``REGIMES`` is taken to exist from this day (an adding date before it
+#: is flagged as an error to look into).
+DEFAULT_TAG_START = date(2024, 1, 1)
+
+
+def tag_starts(regimes: list[dict[str, Any]] = REGIMES) -> dict[str, date]:
+    """Each tag's first day: the earliest start among its regimes."""
+    out: dict[str, date] = {}
+    for r in regimes:
+        if r["start"] is not None:
+            out[r["tag"]] = min(out.get(r["tag"], r["start"]), r["start"])
+    return out
+
+
+def added_before_tag(
+    tag: str, added: datetime | None, starts: dict[str, date] | None = None
+) -> bool | None:
+    """Whether an adding date is before every one of its tags existed (None when undated)."""
+    if added is None:
+        return None
+    starts = tag_starts() if starts is None else starts
+    first = min(starts.get(t, DEFAULT_TAG_START) for t in tag.split("|"))
+    return added.date() < first
 
 
 # -- builders ---------------------------------------------------------------------------------
@@ -562,6 +601,7 @@ def add_history(
         link["add_status"] = h["add_status"] or None
         link["added_rev_id"] = h["added_rev"]
         link["added_at"] = _utc(h["added_at"])
+        link["added_before_tag"] = added_before_tag(link["tag"], link["added_at"])
         if link["status"] == "gone":
             link["remove_status"] = h["remove_status"] or None
             link["removed_rev_id"] = h["removed_rev"]
@@ -589,7 +629,9 @@ def add_filter_history(
     """Whether a snapshot holds each English filter-route link, and, for an article link that
     none holds, its removal."""
     en = {(r["page_id"], r["url"]) for r in links if r["wiki"] == "enwiki"}
+    starts = tag_starts()
     for a in additions:
+        a["added_before_tag"] = added_before_tag(a["tag"], a["timestamp"], starts)
         if a["page_id"] is None:
             continue
         a["reached_snapshot"] = (a["page_id"], a["url"]) in en

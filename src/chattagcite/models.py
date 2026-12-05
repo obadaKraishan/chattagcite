@@ -139,6 +139,9 @@ class Link(_NoUserPage):
     add_status: AddStatus | None = None  # None: not searched (outside the article namespace)
     added_rev_id: int | None = Field(default=None, gt=0)
     added_at: datetime | None = None
+    #: The adding date is before the tag existed (its first regime, or 2024 when the regimes
+    #: give no start): an error to look into, not a finding.
+    added_before_tag: bool | None = None
     remove_status: RemoveStatus | None = None
     removed_rev_id: int | None = Field(default=None, gt=0)
     removed_at: datetime | None = None
@@ -209,6 +212,7 @@ class EnwikiFilterAddition(_NoUserPage):
     #: A snapshot holds the same page and URL (an article link that no snapshot holds had its
     #: removal searched for).
     reached_snapshot: bool | None = None
+    added_before_tag: bool | None = None  # the revision is older than its tag (an error)
     remove_status: RemoveStatus | None = None
     removed_rev_id: int | None = Field(default=None, gt=0)
     removed_at: datetime | None = None

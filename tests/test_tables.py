@@ -148,7 +148,7 @@ def test_builders_end_to_end(tmp_path: Path) -> None:
         dumps / "20260401" / "xxwiki.parquet",
     )
     sizes = tables.build_all(out, pages_dir, tmp_path / "nofilter", tmp_path / "tables", dumps)
-    assert sizes == {"snapshots": 2, "link_snapshots": 3, "links": 2, "counts": 5, "regimes": 5}
+    assert sizes == {"snapshots": 2, "link_snapshots": 3, "links": 2, "counts": 5, "regimes": 6}
     links = {r["page_id"]: r for r in tables.read(tmp_path / "tables" / "links.parquet")}
     assert links[10]["status"] == "present" and links[10]["snapshots"] == 2
     assert links[10]["survived_to_first_snapshot"] and links[10]["title"] == "Ten"
@@ -436,3 +436,21 @@ def test_filter_history_and_rules(tmp_path: Path) -> None:
     [rule] = tables.validate("edition_rules", tables.read_rules(rules), names={})
     assert rule.rule_id == "12" and rule.last_edit.year == 2026
     assert tables.read_rules(tmp_path / "none.jsonl") == []
+
+
+def test_adding_dates_before_the_tag_are_flagged() -> None:
+    starts = tables.tag_starts()
+    assert starts["chatgpt"] == date(2024, 10, 31) and "openai" not in starts
+    early = datetime(2024, 6, 1, tzinfo=timezone.utc)
+    assert tables.added_before_tag("chatgpt", early, starts) is True
+    assert tables.added_before_tag("chatgpt", datetime(2024, 11, 1, tzinfo=timezone.utc)) is False
+    # no start in the regimes: before 2024 is flagged
+    assert tables.added_before_tag("copilot", early, starts) is False
+    assert tables.added_before_tag("copilot", datetime(2023, 5, 1, tzinfo=timezone.utc)) is True
+    # two tags: the earlier start counts (openai has none in the regimes: 2024)
+    assert tables.added_before_tag("openai|chatgpt", early, starts) is False
+    jan25 = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    assert tables.added_before_tag("gemini|chatgpt", jan25, starts) is False
+    assert tables.added_before_tag("gemini", jan25, starts) is True
+    assert tables.added_before_tag("chatgpt", None) is None
+    assert tables.validate("regimes", tables.REGIMES)
