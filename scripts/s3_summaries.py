@@ -21,9 +21,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import s2_numbers  # noqa: E402
+import s2_numbers
 
-from chattagcite.tables import read  # noqa: E402
+from chattagcite.tables import read
 
 TABLES = Path("data/interim/tables")
 OUT = Path("data/interim/s3/results")
@@ -71,9 +71,7 @@ def filter_route_sizes(links: list[dict], additions: list[dict]) -> dict:
         "never_added_between_dumps": sum(first <= a["timestamp"] < last for a in never),
         "never_added_after_last_dump": sum(a["timestamp"] >= last for a in never),
         "filter_all_namespaces_never_in_a_snapshot_listed": sum(
-            1
-            for a in additions
-            if a["page_id"] is not None and (a["page_id"], a["url"]) not in en
+            1 for a in additions if a["page_id"] is not None and (a["page_id"], a["url"]) not in en
         ),
     }
 
