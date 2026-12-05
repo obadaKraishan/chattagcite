@@ -59,19 +59,57 @@ call), for the tagged rows only. A page that no longer exists keeps its id with 
 unknown. A user page's title is a username, so the rows of namespaces 2 and 3 are counted and
 never listed.
 
-## 3. Dates
+## 3. Dates and the history
 
 A link that first appears in snapshot *t* was added after the table dump of snapshot *t − 1*
-completed and before that of *t* completed. A link last seen in *t* was removed between the
-dumps of *t* and *t + 1*. The completion time is the file's last line (`-- Dump completed on
-...`). A link present in an edition's first snapshot was added earlier and survived to it
-(`in_first_snapshot`).
+started and before that of *t* completed. A link last seen in *t* was removed between the dumps
+of *t* and *t + 1*. The completion time is the file's last line (`-- Dump completed on ...`).
+A link present in an edition's first snapshot was added earlier and survived to it
+(`survived_to_first_snapshot`): its adding date is real, but links added at the same time and
+removed before the first snapshot are not in the table, so those links' lives are long by
+selection.
 
-The history narrows both bounds to a revision (next version). Among the page's revisions inside
-the window, a search looks for the change from absent to present: it fetches the text of up to
-eight revisions per call, tests each for the link in memory, and narrows the window until one
-revision remains (a nine-way search). The text is never written anywhere. On a first sample of
-50 links it took 2.2 calls per link.
+The history narrows both bounds to a revision, for every tagged link in an article
+(namespace 0). It works page by page:
+
+- **The window.** A link new in snapshot *t* is searched from the 1st of the month of
+  snapshot *t − 1* (the earliest a dump run starts) to the completion of the dump of *t*. A
+  link in the edition's first snapshot is searched from 30 November 2022, ChatGPT's public
+  release: no chatbot tag is older. A gone link is searched further, to the completion of the
+  dump of the first snapshot that no longer holds it.
+- **One list, one search, shared.** The page's revisions in the window are listed once (ids,
+  times, sizes, edit tags and content hashes; never the user or the edit summary). A search
+  then looks, among them, for the change from absent to present: each call fetches the text of
+  up to eight revisions, tests each in memory for the link, and narrows the window until one
+  revision remains (a nine-way search). On a large page a call asks for fewer revisions, about
+  1.5 MB of text at most. Texts stay in memory while the page is worked on, shared by all its
+  links, and are never written anywhere.
+- **Presence.** A revision holds the link when its text contains the link's path and query as
+  the dump gives them, with `&` or `&amp;`, as written or percent-decoded (the URL alone, without
+  its scheme, when the path is too short to stand for it).
+- **Already there.** When the first revision of the window already holds the link, the search
+  goes back, first through the revisions already listed, then down to 30 November 2022: a draft
+  moved to the articles keeps its page id and history, so its link can predate the snapshot
+  before. When the oldest revision since then holds it, its parent (older than the window)
+  decides: if the parent lacks the link, that revision added it (the page was not edited in
+  between).
+- **The removal.** For a gone link the search continues after the adding revision, for the
+  first revision that no longer holds it, and checks that the last revision of the window does
+  not hold it either.
+- **English shortcut.** When English edit filter 1346 saw a revision add the same URL to the
+  same page inside the window (§4), that revision is the adding one, checked to hold the link,
+  and the search starts from it.
+
+Each link gets an adding status and, when gone, a removal status ([schema](schema.md)): the
+revision was found; the page was created with the link; the text does not hold the link at its
+snapshot (a template adds it, or the text writes it differently); a text is hidden; the page no
+longer exists. The adding revision is assumed to be the start of the link's life; a link added,
+removed and added again is dated by one of its additions.
+
+The history runs as a resumable batch: one job per article, worked through in order (pages
+with new or gone links, then the English filter-route links no snapshot holds, then the links
+of the first snapshot), one result line per page that is also the progress file, every request
+through the shared lock at 0.35 s with `maxlag=5`, the Monday window skipped.
 
 ## 4. English additions since March 2025: edit filter 1346
 
@@ -96,6 +134,20 @@ for links carrying `utm_source=chatgpt.com`, with values added later (Copilot's 
   (the filter only tags, so another check stopped them), and 11,321 saved, tagged edits. The
   `change_tag` dump of 1 December 2026 holds the tag on 11,301 revisions: 11,268 of them are in
   the log, and 33 are not (the hidden entries). Together the two sources name 14,358 revisions.
+- **The filter is broader than the tag.** 1,734 public hits added no tagged link. In a sample
+  of 100, the new text held `chatgpt.com` text (31), `oaicite` (30) or `contentReference`
+  markers (29), or `turn0search` (5), and 35 showed none of these. Such traces of a chatbot's
+  output are not tags and are not counted here.
+- **The filter does not see every addition.** The history finds English article links added
+  in the filter's tagging era by revisions that the filter neither tagged nor logged (one
+  revision of September 2025 added 29 tagged links). The share the filter route saw is in §8.
+- **Deletion correction.** A revision on a page deleted since, or hidden, is no longer public,
+  so its links cannot be read; older months lose more (20 to 34% of the filter's revisions
+  before June 2026, 8 to 10% after). Each month is shown as counted and scaled by the share of
+  its filter revisions still public. The scaled figure assumes the revisions no longer public
+  added links at the same rate as the others; deleted pages may have carried more, so it is a
+  correction, not a ceiling. No before-and-after claim is made from this series; it waits for
+  the paper.
 
 ## 5. The search cross-check
 
@@ -119,12 +171,76 @@ the spread of chatbot search itself, and Edit Check's paste detection.
 
 ## 7. Other editions' rules
 
-Some editions mark these links. Russian Wikipedia's edit filter 187 ("ИИ-текст", "AI text")
-has tagged edits whose links carry `utm_source=chatgpt.com`, `openai`, `copilot.com` or
-`perplexity` since 9 April 2026, about 400 a month; no spam-list rule of Russian Wikipedia or
-Meta blocks the tags. The tagged links found there sit mostly on user and project pages; of the
-few in articles, 96% are gone by the next snapshot. German Wikipedia's filter 453 matches
-`source=openai`.
+The `edition_rules` table lists, for the 20 editions with the most tagged links, the public
+edit filters whose pattern mentions a tag (`utm_source`, `chatgpt`, `copilot`...) and the spam
+list rules that reach a URL's query, with their actions as the filters' public fields give them.
+It is read only: the filters' public fields, the spam blacklist and whitelist (rules, never
+their comments), the blocked-domains list (domains only), and Meta's global spam blacklist. No
+abuse-log row is read and no account is kept.
+
+- A spam-list rule matches from the start of a link's host, so a rule that names a chatbot's
+  own domain (`chatgpt.com`) blocks links to that site, not tagged links to other sites. Such
+  rules are counted, not listed.
+- A private filter's pattern is shown only to its maintainers: private filters whose
+  description mentions AI or the tags are counted. Some editions show even their public
+  filters only to registered users; for them the table can say nothing about filters.
+- Russian Wikipedia's edit filter 187 ("ИИ-текст", "AI text") has tagged edits whose links
+  carry `utm_source=chatgpt.com`, `openai`, `copilot.com` or `perplexity` since 9 April 2026,
+  about 400 a month. The tagged links found there sit mostly on user and project pages; of the
+  few in articles, 96% (48 of 50) are gone by the next snapshot.
+
+## 7a. Removal types and the hand check
+
+A gone article link's removal type comes from the texts just before and after its removing
+revision, read in memory ([schema](schema.md) for the seven types). The order matters: a
+revert's edit tags come first; then the tag stripped (the link without its tag, or its address
+without the query, is in the page as often as before, so a page citing one source twice does
+not count as stripped when the tagged copy goes); then a redirect (a `#` magic word and a link,
+in any language); then a section gone with the link; otherwise the citation was removed. A page
+that no longer exists is `article_deleted`. A person checked about 100 removals, drawn by type
+from a fixed seed, against the diffs; the agreement by type is in §8.
+
+## 7b. Readers
+
+The readers of an article while a tagged link was in it come from Wikimedia's Analytics API
+(page views, CC0): daily views, all access, the `user` agent, one call per article, from the
+earliest day any of its tagged links is known to be present to the last full day before the
+call. `views_while_present` adds the days from the link's adding day up to its removal day, or
+through the last full day for a link still present. It stays empty when an end is not dated.
+
+- Wikimedia reclassified traffic with a new bot detection (KAPOW), applied to the public daily
+  data from 20 June 2026 (deployed 26 October 2026, backfilled to 20 June, finished 23 November
+  2026): days before 20 June count more traffic as human than days after, so views across that
+  day are not comparable ([KAPOW on wikitech](https://wikitech.wikimedia.org/wiki/KAPOW_(bot_detection_system)),
+  [T442233](https://phabricator.wikimedia.org/T442233)).
+- Views are counted by title: an article renamed while its link was present has its earlier
+  views under the old title, which redirects; they are not added.
+- An article with several tagged links counts once per link.
+
+## 7c. A second source of additions: EventStreams
+
+Half the tagged links that English filter revisions add are gone before the next monthly
+snapshot, and the filter covers English only. Wikimedia's EventStreams `page-links-change`
+lists, for every change to any page of any wiki, the links added and removed, with the
+revision id and time. Its history is kept for a few days: "between 7 and 31 days", by the
+service's documentation on wikitech, with Kafka's default of 7. On 5 December 2026 the dense
+topic (the active data centre's) reached back 7.75 days and the sparse one 11.3 days.
+
+The pilot replayed one day (3 December 2026, UTC) from the history: every event of every wiki
+(the service has no filter by wiki), each event's `performer` and user fields dropped as it was
+read, and only the tagged external links added on Wikipedias kept, without page id or revision
+on a user page. The stream percent-encodes a link's query separators, so links are compared
+decoded. Its counts and the comparison with the filter route for the same hours are in §8.
+
+## 7d. Privacy
+
+No table holds a person. A user page's title is a username, so a link on a user page is
+counted, never listed, and so is a link whose target is a user page, since its URL holds a
+username; the names of the user namespaces come from each wiki's `siteinfo`, in every language,
+gender form and alias. Rows whose page's namespace stays unknown (a deleted page no dump read
+lists) are counted, never listed: 29% of the deleted pages whose namespace was found were user
+pages. The project's own request log stays on the machine that made the requests, since its
+query strings can hold page ids of user pages; the repository keeps a daily summary of it.
 
 ## 8. First numbers (the backfill of December 2026)
 
@@ -151,6 +267,15 @@ few in articles, 96% are gone by the next snapshot. German Wikipedia's filter 45
 
 - A tag is a trace of the interface a link passed through, not of who added it or how the text
   was written.
+- Eleven editions with old database names (`bat_smgwiki`, `be_x_oldwiki`, `zh_yuewiki` and
+  eight more) list run folders back to 2017 on the dump server. They were left unread: the
+  backfill takes the runs each edition keeps under its current name, and those older folders,
+  if they hold 2025 files at all, would add about eleven small files for a window before the
+  guideline.
+- The history assumes a link, once added, stays until it is removed; a link added, removed and
+  added again is dated by one of its additions. Links a template adds are not in the page's
+  text and are not dated.
+- Removal types are rules on two texts; the hand check gives their agreement with a person.
 - Links without a tag that also came from a chatbot are invisible to this method; links whose
   tag was stripped before saving are too.
 - The snapshots miss links added and removed between two dumps.

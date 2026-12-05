@@ -10,6 +10,10 @@ ChatTagCite records facts only: URLs, page ids, titles, namespaces, dates, revis
 counts. It holds no article text and no data about people: no usernames, user ids or IP
 addresses, hashed or not. A page in the user namespaces (2 and 3) has a username for a title, so
 no table keeps the title or the page id of such a page; links on user pages are only counted.
+For the same reason a tagged link whose target is itself a user page
+(`https://en.wikipedia.org/wiki/User:...?utm_source=chatgpt.com`) is counted, never listed: its
+URL holds a username. The names of the user namespaces come from each wiki's `siteinfo`, in
+every language and form, and a wiki whose names are not known stops the build.
 
 Every value is extracted by rule from Wikimedia's public data (the database dumps and the
 APIs). No language model produced any value, so the rows carry no per-row provenance label.
@@ -55,7 +59,7 @@ Key: (`snapshot`, `wiki`, `page_id`, `url`). Rows on user pages are not written,
 page that no longer exists and whose namespace no dump read gives (it might be a user page):
 both are counted in `counts`.
 
-## `links`: one row per link over its life in the snapshots
+## `links`: one row per link over its life
 
 | column | type | meaning |
 |---|---|---|
@@ -64,20 +68,49 @@ both are counted in `counts`.
 | `first_seen` | date | the first snapshot that holds the link |
 | `last_seen` | date | the last snapshot that holds the link |
 | `snapshots` | int | how many snapshots hold it (fewer than the span when it left and came back) |
-| `in_first_snapshot` | bool | the link is in the edition's first snapshot: it was added earlier and survived to it |
+| `survived_to_first_snapshot` | bool | the link is in the edition's first snapshot: it was added earlier and survived to it, so its adding date is real, but links added at the same time and removed before the first snapshot are not in the table |
 | `status` | text | `present` (in the edition's newest snapshot) or `gone` |
 | `page_exists` | bool | as in `link_snapshots` |
+| `add_status` | text, null | what the history found for the adding revision (below); null outside the article namespace |
+| `added_rev_id` | int, null | the revision that added the link |
+| `added_at` | timestamp (UTC), null | when it was saved |
+| `remove_status` | text, null | what the history found for the removing revision of a gone link |
+| `removed_rev_id` | int, null | the revision that removed the link |
+| `removed_at` | timestamp (UTC), null | when it was saved |
+| `removal_type` | text, null | how a gone article link left the page (below); null for a present link |
+| `views_while_present` | int, null | the article's daily views (all access, user agent) from the adding day up to the removal day, or through the last full day fetched for a link still present; null when either end is not dated |
 
-Key: `link_id`. The revisions that added and removed each link, the removal type and the
-page's readers come in the next version:
+Key: `link_id`. The history covers article links (namespace 0); its method is in
+[method §3](method.md#3-dates-and-the-history).
 
-| removal type | rule (tested on the texts just before and after the removing revision, in memory) |
+| `add_status` | meaning |
 |---|---|
-| `tag_stripped` | the same URL without the tag is still on the page (this may mean the source was checked) |
+| `found` | the revision that added the link was found by the search |
+| `created_with_link` | the page was created with the link (a draft moved to the articles keeps its history, so this can be the draft's creation) |
+| `filter_route` | English only: the revision is the one edit filter 1346 saw adding the link, checked to hold it |
+| `not_in_source` | the page's text does not hold the link at its first snapshot (a template adds it, or the text writes it differently) |
+| `added_before_earliest` | the link is in the page before 30 November 2022, ChatGPT's release (not expected for these tags) |
+| `hidden_text` | a text the search needed is hidden |
+| `no_revisions` | the page has no revision in the window |
+| `add_rev_not_listed` | the filter route's revision is not in the page's history now |
+| `page_missing` | the page no longer exists |
+
+| `remove_status` | meaning |
+|---|---|
+| `found` | the removing revision was found |
+| `still_in_source` | the text still holds the link after the snapshot that no longer lists it (a template removed it, or the text writes it differently) |
+| `no_revision_after` | no revision after the adding one in the window |
+| `hidden_text` | a text the search needed is hidden |
+| `page_missing` | the page no longer exists |
+| `skipped` | the adding revision was not found, so the removal was not searched |
+
+| `removal_type` | rule (tested on the texts just before and after the removing revision, in memory) |
+|---|---|
 | `revert` | the removing edit carries `mw-undo`, `mw-rollback` or `mw-manual-revert`, or restores the content hash of the revision before the adding edit |
-| `citation_removed` | the link is gone and none of the other rules applies |
+| `tag_stripped` | the link without the tag, or its address without the query, is in the page as often as before (the citation stayed; this may mean the source was checked) |
+| `article_redirected` | the page became a redirect (in any language) |
 | `section_removed` | a section heading went with the link |
-| `article_redirected` | the page became a redirect |
+| `citation_removed` | the link is gone and none of the rules above applies |
 | `article_deleted` | the page no longer exists |
 | `unknown` | a text is hidden, or the removing revision was not found |
 
@@ -118,6 +151,10 @@ Each is compared with its parent revision once; the diff is read in memory only.
 | `url`, `host`, `tag`, `placement`, `wrapper` | | the tagged link it added, as above |
 | `filter_action` | text | `log_only` (before 20 July 2025), `tag`, or `unknown` (not in the public log) |
 | `in_change_tag` | bool | the revision carries the filter's tag in the `change_tag` dump |
+| `reached_snapshot` | bool, null | a snapshot holds the same page and URL; null on a user page |
+| `remove_status` | text, null | for an article link that no snapshot holds: what the history found (as in `links`) |
+| `removed_rev_id`, `removed_at` | int, timestamp, null | the revision that removed it, and when |
+| `removal_type` | text, null | how it left the page (as in `links`) |
 
 Key: (`rev_id`, `timestamp`, `url`, `namespace`). A revision that added several tagged links
 has one row for each.
@@ -139,6 +176,30 @@ primary), more tagged links in ChatGPT (June 2025, secondary), the ChatGPT gap o
 October 2026 (secondary), and Gemini's tags from early September to about 28 September 2026
 (secondary, two rows).
 
+## `edition_rules`: public rules that mark or block the tags
+
+| column | type | meaning |
+|---|---|---|
+| `wiki` | text | the edition (`metawiki` for Meta's global spam blacklist) |
+| `rule_kind` | text | `edit_filter`, `spam_blacklist`, `spam_whitelist` or `global_spam_blacklist` |
+| `rule_id` | text | the filter's id, or the list's line number (`line 64`) |
+| `description` | text | the filter's description as written, or the list rule itself (comments dropped) |
+| `actions` | text | the filter's actions joined by `\|` (`log_only` when it has none), or `block` / `allow` |
+| `enabled` | bool | the filter is enabled |
+| `last_edit` | timestamp (UTC), null | the filter's last edit, or the list page's last revision |
+| `mentions` | text | the tag words its pattern or rule mentions (`utm_source`, `chatgpt`, `copilot`...) |
+| `tag_in_pattern` | bool, null | the pattern names a tag's own text (`utm_source`, `chatgpt.com`, `copilot.com`), not only a chatbot's name; null when the pattern is not shown |
+| `matched_by` | text | `pattern` (a public filter's pattern), `description` (an edition that shows patterns only to registered users), or `rule` |
+| `hits` | int, null | the filter's hit count when shown |
+| `url` | text | the filter's or list's page |
+| `read_on` | date | when it was read |
+
+Key: (`wiki`, `rule_kind`, `rule_id`). Read only, from the public fields of the 20 editions
+with the most tagged links and of Meta. A spam-list rule that only names a chatbot's own domain
+(`chatgpt.com`) blocks links to that site, not tagged links to other sites, so it is counted in
+the method, not listed. No abuse-log row, no list comment and no account that added a rule is
+kept.
+
 ## `snapshots`: one row per edition and run
 
 | column | type | meaning |
@@ -154,6 +215,13 @@ October 2026 (secondary), and Gemini's tags from early September to about 28 Sep
 | `streamed_on` | text | `mac` or `actions` |
 
 Key: (`snapshot`, `wiki`).
+
+## The usage summary
+
+`data/usage_daily.csv` counts the project's own requests per UTC day, host, kind (`action`,
+`analytics`, `dumps`, `stream`, `web`) and HTTP status, with the bytes received. The full usage
+log, whose query strings can hold page ids of user pages, stays on the machine that made the
+requests.
 
 ## Files at release
 
