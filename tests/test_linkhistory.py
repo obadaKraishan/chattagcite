@@ -79,7 +79,7 @@ class FakeWiki:
             out = []
             for i in ids[skip : skip + self.content_page]:
                 main = {"texthidden": True} if self.texts[i] is None else {"content": self.texts[i]}
-                out.append({"revid": 1000 + i, "slots": {"main": main}})
+                out.append({"revid": 1000 + i, "parentid": 999 + i, "slots": {"main": main}})
             data: dict[str, Any] = {"query": {"pages": [{"revisions": out}]}}
             if skip + self.content_page < len(ids):
                 data["continue"] = {"rvcontinue": str(skip + self.content_page)}
@@ -314,3 +314,28 @@ def test_revert_words_and_message_phrases() -> None:
     assert history.message_phrase("{{GENDER:$2|Undid}} revision $1 by [[User:$2|$2]]") == (
         "revision"
     )
+
+
+def test_removals_are_typed_again_from_their_texts() -> None:
+    from chattagcite.linkhistory import Result
+
+    texts = page_texts(30, add=5, remove=12)
+    # revision 12 keeps the paragraph but rewrites it around a new source (a citation removal)
+    texts[12] = texts[11].replace(f"<ref>{URL}</ref>", "<ref>other</ref>")
+    wiki = FakeWiki(texts)
+    base = {"remove_status": "found", "removed_at": ts(12), "removed_tags": "", "removed_delta": -3}
+    results = [
+        Result("k", removed_rev=1012, removal_type="section_removed", **base),
+        Result("k2", removed_rev=1012, removal_type="tag_stripped", **base),
+        Result("k3", removed_rev=1029, removal_type="citation_removed", **base),
+    ]
+    changed = linkhistory.retype_texts(wiki, "xx", results, {"k": URL, "k2": URL, "k3": URL2})
+    assert changed == 1 and results[0].removal_type == "citation_removed"
+    assert results[1].removal_type == "tag_stripped"  # not a paragraph decision: untouched
+    asked = [c for c in wiki.calls if "revids" in c]
+    assert all(len(c["revids"].split("|")) <= linkhistory.RETYPE_CHUNK for c in asked)
+    # hidden texts keep the type
+    texts[11] = None
+    res = [Result("k", removed_rev=1012, removal_type="section_removed", **base)]
+    assert linkhistory.retype_texts(FakeWiki(texts), "xx", res, {"k": URL}) == 0
+    assert res[0].removal_type == "section_removed"

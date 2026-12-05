@@ -175,6 +175,76 @@ def apply_summaries(
     return results
 
 
+#: Removal types that the paragraph and reference rules decide between.
+BLOCK_TYPES = frozenset({"section_removed", "citation_removed"})
+#: Revisions per content call when typing removals again (texts of one page, often large).
+RETYPE_CHUNK = 4
+
+
+def fetch_with_parents(
+    client: Any, host: str, revids: list[int]
+) -> dict[int, tuple[int, str | None]]:
+    """Each revision's parent id and text (None when hidden), in memory only."""
+    out: dict[int, tuple[int, str | None]] = {}
+    for i in range(0, len(revids), RETYPE_CHUNK):
+        params: dict[str, Any] = {
+            "prop": "revisions",
+            "revids": "|".join(map(str, revids[i : i + RETYPE_CHUNK])),
+            "rvprop": "ids|content",
+            "rvslots": "main",
+        }
+        while True:
+            data = client.action(host, params)
+            for page in data.get("query", {}).get("pages", []):
+                for r in page.get("revisions", []):
+                    main = r.get("slots", {}).get("main", {})
+                    text = None if main.get("texthidden") else main.get("content")
+                    out[r["revid"]] = (r.get("parentid", 0), text)
+            if "continue" not in data:
+                break
+            params = {**params, **data["continue"]}
+    return out
+
+
+def retype_texts(client: Any, host: str, results: list[Result], urls: dict[str, str]) -> int:
+    """Type again, from their two texts, the removals the paragraph and reference rules decide
+    (``section_removed`` or ``citation_removed``); a removal whose texts cannot be read keeps
+    its type. Returns how many changed. The texts are read in memory only."""
+    need = [
+        r
+        for r in results
+        if r.remove_status == "found" and r.removal_type in BLOCK_TYPES and r.removed_rev
+    ]
+    if not need:
+        return 0
+    got = fetch_with_parents(client, host, sorted({r.removed_rev for r in need}))
+    parents = sorted({p for p, _ in got.values() if p})
+    before: dict[int, str | None] = {}
+    for i in range(0, len(parents), RETYPE_CHUNK):
+        before.update(fetch_texts(client, host, parents[i : i + RETYPE_CHUNK]))
+    changed = 0
+    for r in need:
+        parent, after = got.get(r.removed_rev, (0, None))
+        old = before.get(parent)
+        if old is None or after is None:
+            continue
+        rev = Rev(
+            revid=r.removed_rev,
+            parentid=parent,
+            timestamp=r.removed_at,
+            size=len(after),
+            delta=r.removed_delta,
+            tags=tuple(x for x in r.removed_tags.split("|") if x),
+            sha1="",
+        )
+        new = history.removal_type(old, after, urls[r.key], rev)
+        if new != r.removal_type:
+            r.removal_type = new
+            changed += 1
+    del got, before
+    return changed
+
+
 class Counting:
     """A client wrapper that counts Action API calls."""
 

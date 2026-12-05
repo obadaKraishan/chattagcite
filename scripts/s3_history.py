@@ -346,6 +346,96 @@ def retype(since: str, until: str) -> dict:
     return dict(changed)
 
 
+def retype_v3(until: str) -> dict:
+    """Bring pages written before ``until`` to the refined rules: type their paragraph and
+    reference removals again from the two texts, then ask again the summaries of every removal
+    typed by the texts (the revert words grew). Writes the changes (from, to, by edition) and
+    appends each page's line again."""
+    from collections import defaultdict as dd
+
+    from chattagcite.linkhistory import Result
+
+    latest: dict[tuple[str, int], dict] = {}
+    for line in read_jsonl(RESULTS):
+        latest[(line["wiki"], line["page_id"])] = line
+    host: dict[tuple[str, int], str] = {}
+    urls: dict[str, str] = {}
+    for jb in read_jsonl(PLAN):
+        host[(jb["wiki"], jb["page_id"])] = jb["host"]
+        for tk in jb["tasks"]:
+            urls[tk["key"]] = tk["url"]
+    todo = [
+        line
+        for line in latest.values()
+        if line.get("at", "") < until
+        and any(
+            r["remove_status"] == "found" and r["removal_type"] in linkhistory.TEXT_TYPES
+            for r in line.get("results", [])
+        )
+    ]
+    client = Client(
+        LOG,
+        limits=Limits(max_calls=BUDGET, max_bytes=10**12, kinds=("action",)),
+        since=SINCE,
+        respect_quiet=True,
+    )
+    summaries = linkhistory.Summaries(PHRASES)
+    pages: list[tuple[dict, list[Result], list[str]]] = []
+    calls = 0
+    for i, line in enumerate(todo, 1):
+        results = [Result(**r) for r in line["results"]]
+        before = [r.removal_type for r in results]
+        counting = linkhistory.Counting(client)
+        linkhistory.retype_texts(counting, host[(line["wiki"], line["page_id"])], results, urls)
+        calls += counting.calls
+        pages.append((line, results, before))
+        if i % 200 == 0:
+            print(f"{now_utc()} texts: {i} of {len(todo)} pages, {calls} calls", flush=True)
+    by_host: dict[str, list[Result]] = dd(list)
+    for line, results, _ in pages:
+        for r in results:
+            if r.remove_status == "found" and r.removal_type in linkhistory.TEXT_TYPES:
+                r.summary_revert = None
+                by_host[host[(line["wiki"], line["page_id"])]].append(r)
+    for h, rs in sorted(by_host.items()):
+        counting = linkhistory.Counting(client)
+        linkhistory.apply_summaries(counting, h, rs, summaries)
+        calls += counting.calls
+    changes: Counter = Counter()
+    by_edition: dict[str, Counter] = dd(Counter)
+    for line, results, before in pages:
+        for old, r in zip(before, results, strict=True):
+            if old != r.removal_type:
+                changes[f"{old} -> {r.removal_type}"] += 1
+                by_edition[line["wiki"]][f"{old} -> {r.removal_type}"] += 1
+        out = {
+            **line,
+            "results": [r.as_dict() for r in results],
+            "at": now_utc(),
+            "retyped": "rules_v3",
+            "calls": 0,
+        }
+        with RESULTS.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(out, sort_keys=True) + "\n")
+    summary = {
+        "until": until,
+        "pages": len(pages),
+        "removals_typed_by_texts": sum(
+            1 for _, rs, _ in pages for r in rs if r.remove_status == "found"
+        ),
+        "calls": calls,
+        "changed": sum(changes.values()),
+        "changes": dict(changes.most_common()),
+        "by_edition": {
+            w: dict(c) for w, c in sorted(by_edition.items(), key=lambda kv: -sum(kv[1].values()))
+        },
+    }
+    out_dir = Path("data/interim/s3/results")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "retype_changes.json").write_text(json.dumps(summary, indent=1))
+    return summary
+
+
 def status(path: Path = RESULTS) -> dict:
     every = read_jsonl(path)
     latest: dict[tuple[str, int], dict] = {}
@@ -383,6 +473,8 @@ def main() -> int:
     rt = sub.add_parser("retype")
     rt.add_argument("--since", required=True)
     rt.add_argument("--until", required=True)
+    rv = sub.add_parser("retype-v3")
+    rv.add_argument("--until", required=True)
     s = sub.add_parser("status")
     s.add_argument("--file", default=str(RESULTS))
     args = ap.parse_args()
@@ -396,6 +488,8 @@ def main() -> int:
             redo=tuple(args.redo_status),
             redo_before=args.redo_before,
         )
+    elif args.cmd == "retype-v3":
+        print(json.dumps(retype_v3(args.until), indent=1))
     elif args.cmd == "retype":
         print(json.dumps(retype(args.since, args.until), indent=1))
     else:
