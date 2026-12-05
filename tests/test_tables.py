@@ -223,3 +223,12 @@ def test_regimes_are_valid_and_sourced() -> None:
     regs = tables.validate("regimes", tables.REGIMES)
     assert {r.source_kind for r in regs} == {"primary", "secondary"}
     assert all(r.source_url.startswith("https://") for r in regs)
+
+
+def test_unknown_namespace_is_counted_not_listed() -> None:
+    rows = [raw("20260301", 50, "https://a.org/?utm_source=chatgpt.com")]
+    pages = {("xxwiki", 50): {"wiki": "xxwiki", "page_id": 50, "ns": None, "missing": True}}
+    assert tables.build_link_snapshots(rows, pages) == []
+    snaps = [{"wiki": "xxwiki", "snapshot": date(2026, 3, 1), "rows_total": 9}]
+    (count,) = tables.build_counts(rows, pages, snaps)
+    assert count["namespace"] is None and count["links"] == 1

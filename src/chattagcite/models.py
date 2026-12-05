@@ -70,7 +70,7 @@ class LinkSnapshot(_NoUserPage):
     snapshot: date
     wiki: str = Field(pattern=r"^[a-z_]+wiki$")
     page_id: int = Field(gt=0)
-    namespace: int | None  # None: the page no longer exists, so its namespace is unknown
+    namespace: int  # rows whose namespace is unknown are counted, never listed
     title: str
     url: str = Field(min_length=3)
     host: str
@@ -97,7 +97,7 @@ class Link(_NoUserPage):
     link_id: str = Field(pattern=r"^[0-9a-f]{16}$")
     wiki: str = Field(pattern=r"^[a-z_]+wiki$")
     page_id: int = Field(gt=0)
-    namespace: int | None
+    namespace: int
     title: str
     url: str
     host: str

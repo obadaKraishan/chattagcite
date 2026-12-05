@@ -268,11 +268,15 @@ def _title(pages: Pages, wiki: str, page_id: int) -> str:
 
 
 def build_link_snapshots(rows: list[dict[str, Any]], pages: Pages) -> list[dict[str, Any]]:
-    """The rows outside the user namespaces, with namespace and title."""
+    """The rows outside the user namespaces, with namespace and title.
+
+    A row whose namespace is unknown (a page that no longer exists and that no dump read lists)
+    is counted, never listed: it might be a user page.
+    """
     out = []
     for r in rows:
         ns = _ns(pages, r["wiki"], r["page_id"])
-        if ns in models.USER_NAMESPACES:
+        if ns is None or ns in models.USER_NAMESPACES:
             continue
         out.append(
             {
