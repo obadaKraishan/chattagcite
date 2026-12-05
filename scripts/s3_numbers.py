@@ -17,7 +17,8 @@ compare file, and writes to data/interim/s3/results/:
   the share of the filter's revisions that are still public (decision 7c);
 - enwiki_filter_coverage.json: of the English additions the history dated in the filter's
   tagging era, how many the filter route saw;
-- history_status.json: what the history found, and its calls.
+- history_status.json: what the history found, its calls, and the adding dates before their
+  tag existed (errors to look into).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median, quantiles
 
-from chattagcite.tables import read, read_history
+from chattagcite.tables import read, read_history, tag_starts
 
 TABLES = Path("data/interim/tables")
 OUT = Path("data/interim/s3/results")
@@ -294,6 +295,19 @@ def main() -> int:
         "keys_in_history_not_in_tables": len(
             set(history) - {r["link_id"] for r in links} - {k for k in history if k.startswith("f")}
         ),
+    }
+    # 8. adding dates before their tag existed: errors to look into
+    early = [r for r in links if r["added_before_tag"]]
+    early_f = [a for a in adds if a["added_before_tag"]]
+    st["added_before_tag"] = {
+        "article_links": len(early),
+        "by_tag": dict(Counter(r["tag"] for r in early)),
+        "by_edition": dict(Counter(r["wiki"] for r in early).most_common()),
+        "by_add_status": dict(Counter(r["add_status"] for r in early)),
+        "by_month": dict(sorted(Counter(r["added_at"].strftime("%Y-%m") for r in early).items())),
+        "survived_to_first_snapshot": sum(r["survived_to_first_snapshot"] for r in early),
+        "enwiki_filter_route_rows": len(early_f),
+        "tag_starts": {k: v.isoformat() for k, v in tag_starts().items()},
     }
     (OUT / "history_status.json").write_text(json.dumps(st, indent=1))
     print(json.dumps(st, indent=1))
