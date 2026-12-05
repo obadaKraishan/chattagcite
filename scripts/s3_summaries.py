@@ -41,8 +41,10 @@ def links_summary(links: list[dict]) -> dict:
         "articles": len({(r["wiki"], r["page_id"]) for r in art}),
         "article_links_present": sum(r["status"] == "present" for r in art),
         "article_links_gone": sum(r["status"] == "gone" for r in art),
-        "article_links_in_first_snapshot": sum(r["in_first_snapshot"] for r in art),
-        "article_links_after_first_snapshot": sum(not r["in_first_snapshot"] for r in art),
+        "article_links_survived_to_first_snapshot": sum(
+            r["survived_to_first_snapshot"] for r in art
+        ),
+        "article_links_after_first_snapshot": sum(not r["survived_to_first_snapshot"] for r in art),
         "article_links_page_gone": sum(not r["page_exists"] for r in art),
         "article_links_left_and_came_back": sum(
             r["snapshots"] < _span(r) for r in art if r["status"] == "present"
@@ -84,7 +86,7 @@ def main() -> int:
     (OUT / "links_summary.json").write_text(json.dumps(ls, indent=1, default=str))
     sizes = {
         "added_after_first_snapshot": ls["article_links_after_first_snapshot"],
-        "in_first_snapshot": ls["article_links_in_first_snapshot"],
+        "survived_to_first_snapshot": ls["article_links_survived_to_first_snapshot"],
         "gone": ls["article_links_gone"],
         "articles": ls["articles"],
         **filter_route_sizes(links, additions),

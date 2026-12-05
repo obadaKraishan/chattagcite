@@ -63,7 +63,7 @@ def test_link_and_count_checks() -> None:
         "first_seen": date(2026, 3, 1),
         "last_seen": date(2026, 4, 1),
         "snapshots": 2,
-        "in_first_snapshot": True,
+        "survived_to_first_snapshot": True,
         "status": "gone",
         "page_exists": True,
     }
@@ -151,10 +151,10 @@ def test_builders_end_to_end(tmp_path: Path) -> None:
     assert sizes == {"snapshots": 2, "link_snapshots": 3, "links": 2, "counts": 5, "regimes": 5}
     links = {r["page_id"]: r for r in tables.read(tmp_path / "tables" / "links.parquet")}
     assert links[10]["status"] == "present" and links[10]["snapshots"] == 2
-    assert links[10]["in_first_snapshot"] and links[10]["title"] == "Ten"
+    assert links[10]["survived_to_first_snapshot"] and links[10]["title"] == "Ten"
     assert links[30]["namespace"] == 0 and links[30]["title"] == "Thirty"
     assert not links[30]["page_exists"] and links[10]["page_exists"]
-    assert not links[30]["in_first_snapshot"]
+    assert not links[30]["survived_to_first_snapshot"]
     assert 20 not in links  # a user page: counted, never listed
     counts = tables.read(tmp_path / "tables" / "counts.parquet")
     user = [c for c in counts if c["namespace"] == 2]
@@ -282,3 +282,157 @@ def test_user_page_urls_are_counted_never_listed() -> None:
         }
     ]
     assert tables.build_filter_additions(compare, [], set(), names) == []
+
+
+def _link(**kw):
+    row = {
+        "link_id": models.link_id("xxwiki", 10, "https://a.org/x?utm_source=chatgpt.com"),
+        "wiki": "xxwiki",
+        "page_id": 10,
+        "namespace": 0,
+        "title": "T",
+        "url": "https://a.org/x?utm_source=chatgpt.com",
+        "host": "a.org",
+        "tag": "chatgpt",
+        "first_seen": date(2026, 4, 1),
+        "last_seen": date(2026, 5, 1),
+        "snapshots": 2,
+        "survived_to_first_snapshot": False,
+        "status": "gone",
+        "page_exists": True,
+    }
+    row.update(kw)
+    return row
+
+
+def test_history_and_views_fill_links(tmp_path: Path) -> None:
+    import json
+
+    hist = tmp_path / "results.jsonl"
+    key = _link()["link_id"]
+    res = {
+        "key": key,
+        "add_status": "found",
+        "added_rev": 5,
+        "added_at": "2026-03-10T08:00:00Z",
+        "remove_status": "found",
+        "removed_rev": 9,
+        "removed_at": "2026-05-03T08:00:00Z",
+        "removal_type": "tag_stripped",
+    }
+    hist.write_text(json.dumps({"wiki": "xxwiki", "page_id": 10, "results": [res]}) + "\n")
+    views = tmp_path / "series.jsonl"
+    views.write_text(
+        json.dumps(
+            {
+                "wiki": "xxwiki",
+                "page_id": 10,
+                "status": "ok",
+                "end": "20260504",
+                "views": {"20260309": 100, "20260310": 1, "20260502": 2, "20260503": 50},
+            }
+        )
+        + "\n"
+    )
+    history = tables.read_history(hist)
+    series, last = tables.read_views(views)
+    [link] = tables.add_history([_link()], history, series, last)
+    assert link["removal_type"] == "tag_stripped" and link["views_while_present"] == 3
+    assert tables.validate("links", [link])[0].removed_rev_id == 9
+    # a present link counts through the last day; an undated one stays empty
+    [present] = tables.add_history(
+        [_link(status="present", last_seen=date(2026, 5, 1))],
+        {key: {**res, "remove_status": "", "removed_rev": None, "removed_at": ""}},
+        series,
+        last,
+    )
+    assert present["views_while_present"] == 53 and present.get("removal_type") is None
+    [undated] = tables.add_history(
+        [_link()], {key: {**res, "added_rev": None, "added_at": ""}}, series, last
+    )
+    assert undated.get("views_while_present") is None
+    assert tables.read_history(tmp_path / "none.jsonl") == {}
+    assert tables.read_views(tmp_path / "none.jsonl") == ({}, None)
+
+
+def test_link_validators_for_history_columns() -> None:
+    with pytest.raises(tables.TableError, match="no removal"):
+        tables.validate("links", [_link(status="present", removal_type="revert")])
+    with pytest.raises(tables.TableError, match="go together"):
+        tables.validate("links", [_link(added_rev_id=5)])
+    with pytest.raises(tables.TableError, match="before added_at"):
+        tables.validate(
+            "links",
+            [
+                _link(
+                    added_rev_id=5,
+                    added_at=datetime(2026, 5, 1, tzinfo=timezone.utc),
+                    removed_rev_id=4,
+                    removed_at=datetime(2026, 4, 1, tzinfo=timezone.utc),
+                    removal_type="revert",
+                )
+            ],
+        )
+    with pytest.raises(tables.TableError, match="has a type"):
+        tables.validate(
+            "links",
+            [_link(removed_rev_id=4, removed_at=datetime(2026, 4, 1, tzinfo=timezone.utc))],
+        )
+    with pytest.raises(tables.TableError):
+        tables.validate("links", [_link(removal_type="bot_removed")])
+
+
+def test_filter_history_and_rules(tmp_path: Path) -> None:
+    import json
+
+    add = {
+        "rev_id": 7,
+        "timestamp": datetime(2026, 3, 2, tzinfo=timezone.utc),
+        "page_id": 10,
+        "namespace": 0,
+        "title": "T",
+        "created_page": False,
+        "url": "https://b.org/y?utm_source=chatgpt.com",
+        "host": "b.org",
+        "tag": "chatgpt",
+        "placement": "first_param",
+        "wrapper": "none",
+        "filter_action": "tag",
+        "in_change_tag": True,
+    }
+    key = tables.filter_key(7, add["url"])
+    hist = {
+        key: {
+            "remove_status": "found",
+            "removed_rev": 8,
+            "removed_at": "2026-03-04T00:00:00Z",
+            "removal_type": "revert",
+        }
+    }
+    [a] = tables.add_filter_history([dict(add)], [_link(wiki="enwiki")], hist)
+    assert a["reached_snapshot"] is False and a["removal_type"] == "revert"
+    assert tables.validate("enwiki_filter_additions", [a])[0].removed_rev_id == 8
+    rules = tmp_path / "rules.jsonl"
+    rules.write_text(
+        json.dumps(
+            {
+                "wiki": "xxwiki",
+                "rule_kind": "edit_filter",
+                "rule_id": "12",
+                "description": "Possible AI citations",
+                "actions": "tag",
+                "enabled": True,
+                "last_edit": "2026-10-27T18:55:01Z",
+                "mentions": "utm_source|chatgpt",
+                "tag_in_pattern": True,
+                "matched_by": "pattern",
+                "hits": 3,
+                "url": "https://xx.wikipedia.org/wiki/Special:AbuseFilter/12",
+                "read_on": "2026-12-05",
+            }
+        )
+        + "\n"
+    )
+    [rule] = tables.validate("edition_rules", tables.read_rules(rules), names={})
+    assert rule.rule_id == "12" and rule.last_edit.year == 2026
+    assert tables.read_rules(tmp_path / "none.jsonl") == []

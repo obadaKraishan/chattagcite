@@ -94,9 +94,9 @@ def plan() -> dict:
         wiki, rs = r["wiki"], runs[r["wiki"]]
         i = rs.index(r["first_seen"])
         add_end = done_at[(wiki, r["first_seen"])]
-        add_start = linkhistory.EARLIEST if r["in_first_snapshot"] else day(rs[i - 1])
+        add_start = linkhistory.EARLIEST if r["survived_to_first_snapshot"] else day(rs[i - 1])
         task = {"key": r["link_id"], "url": r["url"], "add_start": add_start, "add_end": add_end}
-        kind = "first_snapshot" if r["in_first_snapshot"] else "new"
+        kind = "first_snapshot" if r["survived_to_first_snapshot"] else "new"
         if r["status"] == "gone":
             j = rs.index(r["last_seen"])
             task.update(gone=True, remove_end=done_at[(wiki, rs[j + 1])])

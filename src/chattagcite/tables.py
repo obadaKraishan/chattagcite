@@ -27,6 +27,13 @@ from chattagcite.backfill import read_manifest
 
 #: The user-namespace names of the wikis that tagged URLs point at (from each wiki's siteinfo).
 NAMES_FILE = Path("data/interim/siteinfo/user_namespaces.json")
+#: The history batch's results (one line per page), the daily page views per article, and the
+#: rules of the editions.
+HISTORY_FILE = Path("data/interim/history/results.jsonl")
+VIEWS_FILE = Path("data/interim/pageviews/series.jsonl")
+RULES_FILE = Path("data/interim/s3/edition_rules.jsonl")
+#: The tables whose ``url`` is a tagged link (checked for user pages).
+LINK_TABLES = frozenset({"link_snapshots", "links", "enwiki_filter_additions"})
 
 # -- validation and writing -----------------------------------------------------------------
 
@@ -55,7 +62,7 @@ def validate(
             out.append(model(**row))
         except Exception as exc:
             raise TableError(f"{name} row {i}: {exc}") from exc
-    if names is not None and "url" in model.model_fields:
+    if names is not None and name in LINK_TABLES:
         for i, obj in enumerate(out):
             url = obj.url  # type: ignore[attr-defined]
             try:
@@ -358,7 +365,7 @@ def build_links(
             cur["snapshots"] += 1
     out = []
     for link in seen.values():
-        link["in_first_snapshot"] = link["first_seen"] == first_run[link["wiki"]]
+        link["survived_to_first_snapshot"] = link["first_seen"] == first_run[link["wiki"]]
         link["status"] = "present" if link["last_seen"] == last_run[link["wiki"]] else "gone"
         out.append(link)
     return out
@@ -485,6 +492,131 @@ def _dedupe_user_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+# -- the history, the page views and the rules ------------------------------------------------
+
+
+def read_history(path: Path) -> dict[str, dict[str, Any]]:
+    """Each task's result by key; a page worked on again replaces its earlier lines."""
+    out: dict[str, dict[str, Any]] = {}
+    if not path.exists():
+        return out
+    for line in read_manifest(path):
+        for r in line.get("results", []):
+            out[r["key"]] = r
+    return out
+
+
+def _utc(text: str | None) -> datetime | None:
+    if not text:
+        return None
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def filter_key(rev_id: int, url: str) -> str:
+    """The history task key of a link that the English filter route saw being added."""
+    return "f" + models.link_id("enwiki", rev_id, url)[1:]
+
+
+Views = dict[tuple[str, int], dict[str, int]]
+
+
+def read_views(path: Path) -> tuple[Views, date | None]:
+    """Daily views by (wiki, page_id), as {YYYYMMDD: views}; and the last day fetched."""
+    out: Views = {}
+    last: date | None = None
+    if not path.exists():
+        return out, last
+    for e in read_manifest(path):
+        if e.get("status") != "ok":
+            continue
+        out[(e["wiki"], e["page_id"])] = e["views"]
+        end = run_date(e["end"])
+        last = end if last is None else max(last, end)
+    return out, last
+
+
+def views_between(series: dict[str, int], start: date, stop: date) -> int:
+    """Views on the days from ``start`` up to, not including, ``stop``."""
+    lo, hi = start.strftime("%Y%m%d"), stop.strftime("%Y%m%d")
+    return sum(v for d, v in series.items() if lo <= d < hi)
+
+
+def add_history(
+    links: list[dict[str, Any]],
+    history: dict[str, dict[str, Any]],
+    views: Views | None = None,
+    last_day: date | None = None,
+) -> list[dict[str, Any]]:
+    """Fill each article link's revisions, removal type and readers while present.
+
+    ``views_while_present`` counts the days from the adding day up to the removal day (not
+    included), or through ``last_day`` for a link still present; it stays empty when either
+    end is not dated or the page's views were not fetched.
+    """
+    from datetime import timedelta
+
+    for link in links:
+        h = history.get(link["link_id"])
+        if h is None or link["namespace"] != 0:
+            continue
+        link["add_status"] = h["add_status"] or None
+        link["added_rev_id"] = h["added_rev"]
+        link["added_at"] = _utc(h["added_at"])
+        if link["status"] == "gone":
+            link["remove_status"] = h["remove_status"] or None
+            link["removed_rev_id"] = h["removed_rev"]
+            link["removed_at"] = _utc(h["removed_at"])
+            link["removal_type"] = h["removal_type"] or "unknown"
+        series = (views or {}).get((link["wiki"], link["page_id"]))
+        if series is None or link["added_at"] is None or last_day is None:
+            continue
+        start = link["added_at"].date()
+        if link["status"] == "present":
+            stop = last_day + timedelta(days=1)
+        elif link["removed_at"] is not None:
+            stop = link["removed_at"].date()
+        else:
+            continue
+        link["views_while_present"] = views_between(series, start, stop)
+    return links
+
+
+def add_filter_history(
+    additions: list[dict[str, Any]],
+    links: list[dict[str, Any]],
+    history: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Whether a snapshot holds each English filter-route link, and, for an article link that
+    none holds, its removal."""
+    en = {(r["page_id"], r["url"]) for r in links if r["wiki"] == "enwiki"}
+    for a in additions:
+        if a["page_id"] is None:
+            continue
+        a["reached_snapshot"] = (a["page_id"], a["url"]) in en
+        if a["reached_snapshot"] or a["rev_id"] is None:
+            continue
+        h = history.get(filter_key(a["rev_id"], a["url"]))
+        if h is None:
+            continue
+        a["remove_status"] = h["remove_status"] or None
+        a["removed_rev_id"] = h["removed_rev"]
+        a["removed_at"] = _utc(h["removed_at"])
+        a["removal_type"] = h["removal_type"] or None
+    return additions
+
+
+def read_rules(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    out = []
+    for r in read_manifest(path):
+        r = dict(r)
+        r["last_edit"] = _utc(r.get("last_edit"))
+        r["read_on"] = date.fromisoformat(r["read_on"])
+        out.append(r)
+    return out
+
+
 # -- command line -----------------------------------------------------------------------------
 
 
@@ -495,19 +627,28 @@ def build_all(
     out: Path,
     page_dumps: Path | None = None,
     names_file: Path = NAMES_FILE,
+    history_file: Path | None = None,
+    views_file: Path | None = None,
+    rules_file: Path | None = None,
 ) -> dict[str, int]:
     snapshots = build_snapshots(raw)
     rows = raw_rows(raw, snapshots)
     pages = read_pages(pages_dir, page_dumps)
     names = privacy.load_names(names_file)
     link_snapshots = build_link_snapshots(rows, pages, names)
+    history = read_history(history_file) if history_file else {}
+    views, last_day = read_views(views_file) if views_file else ({}, None)
+    links = add_history(build_links(link_snapshots, snapshots), history, views, last_day)
     tables: dict[str, list[dict[str, Any]]] = {
         "snapshots": snapshots,
         "link_snapshots": link_snapshots,
-        "links": build_links(link_snapshots, snapshots),
+        "links": links,
         "counts": build_counts(rows, pages, snapshots),
         "regimes": REGIMES,
     }
+    rules = read_rules(rules_file) if rules_file else []
+    if rules:
+        tables["edition_rules"] = rules
     compare_path = filter_dir / "compare.jsonl"
     if compare_path.exists():
         import pyarrow.parquet as pq
@@ -517,8 +658,15 @@ def build_all(
         if ct:
             col = pq.read_table(ct[0], columns=["rev_id"]).column("rev_id").to_pylist()
             revs = {r for r in col if r is not None}
-        tables["enwiki_filter_additions"] = build_filter_additions(
-            read_manifest(compare_path), read_manifest(filter_dir / "abuselog.jsonl"), revs, names
+        tables["enwiki_filter_additions"] = add_filter_history(
+            build_filter_additions(
+                read_manifest(compare_path),
+                read_manifest(filter_dir / "abuselog.jsonl"),
+                revs,
+                names,
+            ),
+            links,
+            history,
         )
     sizes = {}
     for name, rows_ in tables.items():
@@ -536,6 +684,9 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--filter", default="data/interim/filter1346")
     b.add_argument("--out", default="data/interim/tables")
     b.add_argument("--page-dumps", default="data/raw/pages_dump")
+    b.add_argument("--history", default=str(HISTORY_FILE))
+    b.add_argument("--views", default=str(VIEWS_FILE))
+    b.add_argument("--rules", default=str(RULES_FILE))
     v = sub.add_parser("validate")
     v.add_argument("folder")
     args = ap.parse_args(argv)
@@ -546,6 +697,9 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.filter),
             Path(args.out),
             Path(args.page_dumps),
+            history_file=Path(args.history),
+            views_file=Path(args.views),
+            rules_file=Path(args.rules),
         )
         print(json.dumps(sizes))
     else:

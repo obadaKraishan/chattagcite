@@ -32,6 +32,31 @@ TAGS = frozenset(
     }
 )
 PLACEMENTS = frozenset({"first_param", "later_param", "fragment", "nested"})
+#: How a link left a page (the seven removal types).
+RemovalType = Literal[
+    "tag_stripped",
+    "revert",
+    "citation_removed",
+    "section_removed",
+    "article_redirected",
+    "article_deleted",
+    "unknown",
+]
+#: What the history search found for a link's adding revision.
+AddStatus = Literal[
+    "found",
+    "created_with_link",
+    "filter_route",
+    "not_in_source",
+    "added_before_earliest",
+    "hidden_text",
+    "no_revisions",
+    "add_rev_not_listed",
+    "page_missing",
+]
+RemoveStatus = Literal[
+    "found", "still_in_source", "no_revision_after", "hidden_text", "page_missing", "skipped"
+]
 WRAPPERS = frozenset({"none", "archive", "amp", "redirect"})
 
 
@@ -92,7 +117,8 @@ class LinkSnapshot(_NoUserPage):
 
 
 class Link(_NoUserPage):
-    """One tagged link over its life in the snapshots (removal types come later)."""
+    """One tagged link over its life: the snapshots that hold it, the revisions that added and
+    removed it, how it was removed, and the page's readers meanwhile."""
 
     link_id: str = Field(pattern=r"^[0-9a-f]{16}$")
     wiki: str = Field(pattern=r"^[a-z_]+wiki$")
@@ -105,9 +131,19 @@ class Link(_NoUserPage):
     first_seen: date
     last_seen: date
     snapshots: int = Field(gt=0)
-    in_first_snapshot: bool  # present in the wiki's first snapshot: it survived to it
+    #: In the edition's first snapshot: it was added earlier and survived to it, so its adding
+    #: date is real but links added then and removed before the first snapshot are missing.
+    survived_to_first_snapshot: bool
     status: Literal["present", "gone"]
     page_exists: bool
+    add_status: AddStatus | None = None  # None: not searched (outside the article namespace)
+    added_rev_id: int | None = Field(default=None, gt=0)
+    added_at: datetime | None = None
+    remove_status: RemoveStatus | None = None
+    removed_rev_id: int | None = Field(default=None, gt=0)
+    removed_at: datetime | None = None
+    removal_type: RemovalType | None = None
+    views_while_present: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _values(self) -> Link:
@@ -118,6 +154,16 @@ class Link(_NoUserPage):
             raise ValueError("links on user pages are counted, never listed")
         if self.link_id != link_id(self.wiki, self.page_id, self.url):
             raise ValueError("link_id does not match wiki, page_id and url")
+        if (self.added_rev_id is None) != (self.added_at is None):
+            raise ValueError("added_rev_id and added_at go together")
+        if (self.removed_rev_id is None) != (self.removed_at is None):
+            raise ValueError("removed_rev_id and removed_at go together")
+        if self.status == "present" and (self.removal_type or self.removed_rev_id):
+            raise ValueError("a present link has no removal")
+        if self.added_at and self.removed_at and self.removed_at < self.added_at:
+            raise ValueError("removed_at is before added_at")
+        if self.removed_rev_id is not None and self.removal_type is None:
+            raise ValueError("a found removal has a type")
         return self
 
 
@@ -160,12 +206,23 @@ class EnwikiFilterAddition(_NoUserPage):
     wrapper: str
     filter_action: Literal["log_only", "tag", "unknown"]
     in_change_tag: bool
+    #: A snapshot holds the same page and URL (an article link that no snapshot holds had its
+    #: removal searched for).
+    reached_snapshot: bool | None = None
+    remove_status: RemoveStatus | None = None
+    removed_rev_id: int | None = Field(default=None, gt=0)
+    removed_at: datetime | None = None
+    removal_type: RemovalType | None = None
 
     @model_validator(mode="after")
     def _values(self) -> EnwikiFilterAddition:
         _check_joined(self.tag, TAGS, "tag")
         if self.namespace in USER_NAMESPACES and self.rev_id is not None:
             raise ValueError("a revision on a user page keeps no revision id")
+        if self.namespace in USER_NAMESPACES and self.removed_rev_id is not None:
+            raise ValueError("a revision on a user page keeps no revision id")
+        if (self.removed_rev_id is None) != (self.removed_at is None):
+            raise ValueError("removed_rev_id and removed_at go together")
         return self
 
 
@@ -182,6 +239,26 @@ class Regime(Row):
     source_title: str
     source_kind: Literal["primary", "secondary"]
     note: str = ""
+
+
+class EditionRule(Row):
+    """A public rule of one edition that marks or blocks links carrying a chatbot's tag: an
+    edit filter whose pattern mentions a tag, or a spam-list rule. Read only; no abuse-log row
+    and no account is kept."""
+
+    wiki: str = Field(pattern=r"^[a-z_]+wiki$")
+    rule_kind: Literal["edit_filter", "spam_blacklist", "spam_whitelist", "global_spam_blacklist"]
+    rule_id: str
+    description: str  # as written: the filter's description, or the list rule itself
+    actions: str  # the filter's actions joined by "|" (log_only when none), or block / allow
+    enabled: bool
+    last_edit: datetime | None
+    mentions: str  # the tag words the pattern or rule mentions, joined by "|"
+    tag_in_pattern: bool | None  # it names a tag's own text (utm_source, chatgpt.com...)
+    matched_by: Literal["pattern", "description", "rule"]
+    hits: int | None = Field(default=None, ge=0)
+    url: str = Field(pattern=r"^https://")
+    read_on: date
 
 
 class Snapshot(Row):
@@ -206,6 +283,7 @@ TABLES: dict[str, type[Row]] = {
     "enwiki_filter_additions": EnwikiFilterAddition,
     "regimes": Regime,
     "snapshots": Snapshot,
+    "edition_rules": EditionRule,
 }
 
 KEYS: dict[str, tuple[str, ...]] = {
@@ -215,6 +293,7 @@ KEYS: dict[str, tuple[str, ...]] = {
     "enwiki_filter_additions": ("rev_id", "timestamp", "url", "namespace"),
     "regimes": ("regime_id",),
     "snapshots": ("snapshot", "wiki"),
+    "edition_rules": ("wiki", "rule_kind", "rule_id"),
 }
 
 #: Column names that would hold a person; no table may have one.
