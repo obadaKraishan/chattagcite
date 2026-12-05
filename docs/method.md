@@ -192,13 +192,40 @@ abuse-log row is read and no account is kept.
 ## 7a. Removal types and the hand check
 
 A gone article link's removal type comes from the texts just before and after its removing
-revision, read in memory ([schema](schema.md) for the seven types). The order matters: a
-revert's edit tags come first; then the tag stripped (the link without its tag, or its address
-without the query, is in the page as often as before, so a page citing one source twice does
-not count as stripped when the tagged copy goes); then a redirect (a `#` magic word and a link,
-in any language); then a section gone with the link; otherwise the citation was removed. A page
-that no longer exists is `article_deleted`. A person checked about 100 removals, drawn by type
-from a fixed seed, against the diffs; the agreement by type is in §8.
+revision, read in memory ([schema](schema.md) for the types). The first type that fits is
+taken, in this order:
+
+1. `article_deleted`: the page no longer exists;
+2. `article_redirected`: the text after is a redirect (a `#` magic word and a link, in any
+   language);
+3. `revert`: the edit carries a revert tag (undo, rollback, manual revert), or its text is an
+   earlier version's (same content hash);
+4. `tag_stripped`: the link without its tag, or its address without the query, is in the page
+   as often as before (so a page citing one source twice does not count as stripped when the
+   tagged copy goes);
+5. `section_removed`: a section heading went with the link, or the paragraph or list that held
+   it is gone. The line that held the link is read without its references, templates and link
+   targets: when its own words are long enough, they decide (the same or nearly the same words
+   in the text after mean the text stayed); when the line is little more than the citation (a
+   list item), the lines next to it decide;
+6. `citation_removed`: the link went while the text around it stays.
+
+Edit summaries are never read (no request asks for them), so a revert that only its summary
+announces, made without the undo or rollback buttons and not restoring an earlier version
+exactly, is typed by its text.
+
+**The hand check is blind.** A person labels about 100 removals, drawn by the rules' type from
+a fixed seed, in a workbook whose rows are shuffled and show no rules' type: each row gives the
+edition, the link to open (the removing edit's diff, or a deleted article's deletion log entry),
+the tag and the site the tagged link pointed to. The choices are the seven types above in the
+same order, plus `not_removed` (the link is still there after the edit, so the search picked the
+wrong edit) and `unknown`, with a "sure" column. The rules' types are kept in a separate key and
+compared afterwards: agreement by type, the confusion table and Cohen's kappa.
+
+**Adding dates before the tag.** An adding date before its tag existed is an error to look
+into, not a finding: the `chatgpt` tag is taken to start with ChatGPT search (31 October 2024,
+in `regimes`); a tag that `regimes` gives no start is taken to exist from 1 January 2024. Such
+dates are flagged in `added_before_tag` and counted in §8.
 
 ## 7b. Readers
 

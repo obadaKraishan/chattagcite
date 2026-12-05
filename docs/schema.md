@@ -74,6 +74,7 @@ both are counted in `counts`.
 | `add_status` | text, null | what the history found for the adding revision (below); null outside the article namespace |
 | `added_rev_id` | int, null | the revision that added the link |
 | `added_at` | timestamp (UTC), null | when it was saved |
+| `added_before_tag` | bool, null | the adding date is before the link's tag existed (its earliest start in `regimes`, or 1 January 2024 when `regimes` gives none): an error to look into, not a finding |
 | `remove_status` | text, null | what the history found for the removing revision of a gone link |
 | `removed_rev_id` | int, null | the revision that removed the link |
 | `removed_at` | timestamp (UTC), null | when it was saved |
@@ -104,15 +105,18 @@ Key: `link_id`. The history covers article links (namespace 0); its method is in
 | `page_missing` | the page no longer exists |
 | `skipped` | the adding revision was not found, so the removal was not searched |
 
-| `removal_type` | rule (tested on the texts just before and after the removing revision, in memory) |
+| `removal_type` | rule (tested on the texts just before and after the removing revision, in memory; the first that fits, in this order) |
 |---|---|
-| `revert` | the removing edit carries `mw-undo`, `mw-rollback` or `mw-manual-revert`, or restores the content hash of the revision before the adding edit |
-| `tag_stripped` | the link without the tag, or its address without the query, is in the page as often as before (the citation stayed; this may mean the source was checked) |
-| `article_redirected` | the page became a redirect (in any language) |
-| `section_removed` | a section heading went with the link |
-| `citation_removed` | the link is gone and none of the rules above applies |
 | `article_deleted` | the page no longer exists |
+| `article_redirected` | the page became a redirect (in any language) |
+| `revert` | the removing edit carries `mw-undo`, `mw-rollback` or `mw-manual-revert`, or its text is an earlier version's (the content hash of the revision before the adding edit, or of any earlier revision listed) |
+| `tag_stripped` | the link without the tag, or its address without the query, is in the page as often as before (the citation stayed; this may mean the source was checked) |
+| `section_removed` | a section heading went with the link, or the paragraph or list that held it is gone |
+| `citation_removed` | the link went while the text around it stays (removed, or replaced by another source) |
 | `unknown` | a text is hidden, or the removing revision was not found |
+
+Edit summaries are never read, so a revert announced only in its summary, made without the undo
+or rollback buttons and not restoring an earlier version exactly, gets a type from its text.
 
 No removal is attributed to an account, bot or human. An edit tag that names a tool (for
 example AutoWikiBrowser) may be kept as an edit tag.
@@ -151,6 +155,7 @@ Each is compared with its parent revision once; the diff is read in memory only.
 | `url`, `host`, `tag`, `placement`, `wrapper` | | the tagged link it added, as above |
 | `filter_action` | text | `log_only` (before 20 July 2025), `tag`, or `unknown` (not in the public log) |
 | `in_change_tag` | bool | the revision carries the filter's tag in the `change_tag` dump |
+| `added_before_tag` | bool | the revision is older than the link's tag (as in `links`) |
 | `reached_snapshot` | bool, null | a snapshot holds the same page and URL; null on a user page |
 | `remove_status` | text, null | for an article link that no snapshot holds: what the history found (as in `links`) |
 | `removed_rev_id`, `removed_at` | int, timestamp, null | the revision that removed it, and when |
@@ -171,7 +176,8 @@ has one row for each.
 | `source_kind` | text | `primary` (the vendor's own page) or `secondary` (a report about it) |
 | `note` | text | how exact the dates are |
 
-Key: `regime_id`. Version 1 holds: the developer API's tags (a vendor example of 11 March 2025,
+Key: `regime_id`. Version 1 holds: the launch of ChatGPT search (31 October 2024, primary; taken
+as the start of the `chatgpt` tag, which the announcement does not name), the developer API's tags (a vendor example of 11 March 2025,
 primary), more tagged links in ChatGPT (June 2025, secondary), the ChatGPT gap of about 9 to 15
 October 2026 (secondary), and Gemini's tags from early September to about 28 September 2026
 (secondary, two rows).
