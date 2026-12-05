@@ -24,6 +24,7 @@ def snap_row(**kw):
         "wrapper": "none",
         "exact_case": True,
         "el_id": 5,
+        "page_exists": True,
     }
     row.update(kw)
     return row
@@ -64,6 +65,7 @@ def test_link_and_count_checks() -> None:
         "snapshots": 2,
         "in_first_snapshot": True,
         "status": "gone",
+        "page_exists": True,
     }
     assert tables.validate("links", [good])
     with pytest.raises(tables.TableError, match="link_id"):
@@ -132,13 +134,27 @@ def test_builders_end_to_end(tmp_path: Path) -> None:
     backfill.append_manifest(
         pages_dir / "xxwiki.jsonl", {"wiki": "xxwiki", "page_id": 20, "ns": 2, "title": ""}
     )
-    # page 30 was never looked up: namespace unknown
-    sizes = tables.build_all(out, pages_dir, tmp_path / "nofilter", tmp_path / "tables")
+    # page 30 no longer exists; a page dump gives its namespace (user page: dropped)
+    backfill.append_manifest(
+        pages_dir / "xxwiki.jsonl",
+        {"wiki": "xxwiki", "page_id": 30, "ns": None, "title": "", "missing": True},
+    )
+    import pyarrow as pa
+
+    dumps = tmp_path / "pages_dump"
+    (dumps / "20260401").mkdir(parents=True)
+    pq.write_table(
+        pa.Table.from_pylist([{"page_id": 30, "namespace": 0, "title": "Thirty"}]),
+        dumps / "20260401" / "xxwiki.parquet",
+    )
+    sizes = tables.build_all(out, pages_dir, tmp_path / "nofilter", tmp_path / "tables", dumps)
     assert sizes == {"snapshots": 2, "link_snapshots": 3, "links": 2, "counts": 5, "regimes": 5}
     links = {r["page_id"]: r for r in tables.read(tmp_path / "tables" / "links.parquet")}
     assert links[10]["status"] == "present" and links[10]["snapshots"] == 2
     assert links[10]["in_first_snapshot"] and links[10]["title"] == "Ten"
-    assert links[30]["namespace"] is None and not links[30]["in_first_snapshot"]
+    assert links[30]["namespace"] == 0 and links[30]["title"] == "Thirty"
+    assert not links[30]["page_exists"] and links[10]["page_exists"]
+    assert not links[30]["in_first_snapshot"]
     assert 20 not in links  # a user page: counted, never listed
     counts = tables.read(tmp_path / "tables" / "counts.parquet")
     user = [c for c in counts if c["namespace"] == 2]

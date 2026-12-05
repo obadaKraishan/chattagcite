@@ -40,7 +40,7 @@ entry per match, joined by `|`, in the order found.
 | `snapshot` | date | the dump run (the 1st of the month), e.g. `2026-12-01` |
 | `wiki` | text | the edition's database name, e.g. `fywiki` |
 | `page_id` | int | the page's id (stable across renames) |
-| `namespace` | int, null | the page's namespace now (0 = article); null when the page no longer exists |
+| `namespace` | int, null | the page's namespace now (0 = article), or, for a page that no longer exists, in the newest dump that lists it; null if none does |
 | `title` | text | the page's title now; empty when the page no longer exists |
 | `url` | text | the link, rebuilt from `el_to_domain_index` and `el_to_path` |
 | `host` | text | the link's host, lower case |
@@ -49,6 +49,7 @@ entry per match, joined by `|`, in the order found.
 | `wrapper` | text | `none`, `archive` (an archive copy of a tagged URL), `amp`, `redirect` |
 | `exact_case` | bool | the tag was written in lower case |
 | `el_id` | int | the row id in the dump's `externallinks` table (not stable; for tracing only) |
+| `page_exists` | bool | the page exists now; if not, its namespace comes from the `page` table of a dump that still lists it, and its title is kept in namespace 0 only |
 
 Key: (`snapshot`, `wiki`, `page_id`, `url`). Rows on user pages are not written.
 
@@ -63,6 +64,7 @@ Key: (`snapshot`, `wiki`, `page_id`, `url`). Rows on user pages are not written.
 | `snapshots` | int | how many snapshots hold it (fewer than the span when it left and came back) |
 | `in_first_snapshot` | bool | the link is in the edition's first snapshot: it was added earlier and survived to it |
 | `status` | text | `present` (in the edition's newest snapshot) or `gone` |
+| `page_exists` | bool | as in `link_snapshots` |
 
 Key: `link_id`. The revisions that added and removed each link, the removal type and the
 page's readers come in the next version:

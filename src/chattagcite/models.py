@@ -79,6 +79,7 @@ class LinkSnapshot(_NoUserPage):
     wrapper: str
     exact_case: bool
     el_id: int = Field(gt=0)
+    page_exists: bool  # the page exists now; if not, its namespace may come from a page dump
 
     @model_validator(mode="after")
     def _values(self) -> LinkSnapshot:
@@ -106,6 +107,7 @@ class Link(_NoUserPage):
     snapshots: int = Field(gt=0)
     in_first_snapshot: bool  # present in the wiki's first snapshot: it survived to it
     status: Literal["present", "gone"]
+    page_exists: bool
 
     @model_validator(mode="after")
     def _values(self) -> Link:

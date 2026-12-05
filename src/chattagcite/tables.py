@@ -224,13 +224,35 @@ def raw_rows(raw: Path, snapshots: list[dict[str, Any]]) -> list[dict[str, Any]]
 Pages = dict[tuple[str, int], dict[str, Any]]
 
 
-def read_pages(folder: Path) -> Pages:
-    """(wiki, page_id) -> {"ns": int | None, "title": str, "missing": bool}, latest answer."""
+def read_pages(folder: Path, dumps: Path | None = None) -> Pages:
+    """(wiki, page_id) -> {"ns", "title", "missing"}: the API's latest answer, with pages that
+    no longer exist filled from the ``page`` tables of the dumps where read (namespace, and the
+    title in namespace 0 only: the dump's title has no namespace prefix)."""
     out: Pages = {}
     for f in sorted(folder.glob("*.jsonl")):
         for e in read_manifest(f):
             out[(e["wiki"], e["page_id"])] = e
+    if dumps is not None and dumps.exists():
+        import pyarrow.parquet as pq
+
+        for f in sorted(dumps.glob("*/*.parquet")):
+            wiki = f.stem
+            for r in pq.read_table(f).to_pylist():
+                cur = out.get((wiki, r["page_id"]))
+                if cur is not None and cur.get("missing") and cur.get("ns") is None:
+                    ns = r["namespace"]
+                    out[(wiki, r["page_id"])] = {
+                        **cur,
+                        "ns": ns,
+                        "title": r["title"] if ns == 0 else "",
+                        "ns_from": "page_table",
+                    }
     return out
+
+
+def _exists(pages: Pages, wiki: str, page_id: int) -> bool:
+    p = pages.get((wiki, page_id))
+    return p is not None and not p.get("missing")
 
 
 def _ns(pages: Pages, wiki: str, page_id: int) -> int | None:
@@ -266,6 +288,7 @@ def build_link_snapshots(rows: list[dict[str, Any]], pages: Pages) -> list[dict[
                 "wrapper": r["wrapper"],
                 "exact_case": r["exact_case"],
                 "el_id": r["el_id"],
+                "page_exists": _exists(pages, r["wiki"], r["page_id"]),
             }
         )
     return out
@@ -297,6 +320,7 @@ def build_links(
                 "first_seen": r["snapshot"],
                 "last_seen": r["snapshot"],
                 "snapshots": 1,
+                "page_exists": r["page_exists"],
             }
         else:
             cur["last_seen"] = r["snapshot"]
@@ -427,10 +451,12 @@ def _dedupe_user_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # -- command line -----------------------------------------------------------------------------
 
 
-def build_all(raw: Path, pages_dir: Path, filter_dir: Path, out: Path) -> dict[str, int]:
+def build_all(
+    raw: Path, pages_dir: Path, filter_dir: Path, out: Path, page_dumps: Path | None = None
+) -> dict[str, int]:
     snapshots = build_snapshots(raw)
     rows = raw_rows(raw, snapshots)
-    pages = read_pages(pages_dir)
+    pages = read_pages(pages_dir, page_dumps)
     link_snapshots = build_link_snapshots(rows, pages)
     tables: dict[str, list[dict[str, Any]]] = {
         "snapshots": snapshots,
@@ -466,11 +492,18 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--pages", default="data/interim/pages")
     b.add_argument("--filter", default="data/interim/filter1346")
     b.add_argument("--out", default="data/interim/tables")
+    b.add_argument("--page-dumps", default="data/raw/pages_dump")
     v = sub.add_parser("validate")
     v.add_argument("folder")
     args = ap.parse_args(argv)
     if args.cmd == "build":
-        sizes = build_all(Path(args.raw), Path(args.pages), Path(args.filter), Path(args.out))
+        sizes = build_all(
+            Path(args.raw),
+            Path(args.pages),
+            Path(args.filter),
+            Path(args.out),
+            Path(args.page_dumps),
+        )
         print(json.dumps(sizes))
     else:
         for path in sorted(Path(args.folder).glob("*.parquet")):
