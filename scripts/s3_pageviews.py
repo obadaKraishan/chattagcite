@@ -133,7 +133,13 @@ def read_jsonl(path: Path) -> list[dict]:
 
 def run(max_n: int = 0, quiet_check=None) -> None:
     jobs = read_jsonl(PLAN)
-    done = {(e["wiki"], e["page_id"]) for e in read_jsonl(SERIES)}
+    # an article counts as done when its series starts no later than the plan's start (a
+    # history redone since may have found an earlier adding date)
+    fetched: dict[tuple[str, int], str] = {}
+    for e in read_jsonl(SERIES):
+        fetched[(e["wiki"], e["page_id"])] = e["start"]
+    planned = {(p["wiki"], p["page_id"]): p["start"] for p in jobs}
+    done = {k for k, s in fetched.items() if k in planned and s <= planned[k]}
     client = Client(
         "data/usage_log.csv",
         limits=Limits(max_calls=BUDGET, max_bytes=10**12, kinds=("analytics",)),
@@ -184,7 +190,10 @@ def status() -> dict:
     lines = read_jsonl(SERIES)
     return {
         "articles_done": len(lines),
-        "articles_left": len(read_jsonl(PLAN)) - len({(e["wiki"], e["page_id"]) for e in lines}),
+        "articles_left": len(
+            {(p["wiki"], p["page_id"]) for p in read_jsonl(PLAN)}
+            - {(e["wiki"], e["page_id"]) for e in lines}
+        ),
         "status": dict(Counter(e["status"] for e in lines)),
         "views_total": sum(sum(e.get("views", {}).values()) for e in lines),
     }
