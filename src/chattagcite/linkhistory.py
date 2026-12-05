@@ -348,6 +348,7 @@ def _run_task(page: Page, t: Task) -> Result:
         t.url,
         removing,
         adding_parent,
+        frozenset(x.sha1 for x in revs[: r - 1] if x.sha1),
     )
     return res
 

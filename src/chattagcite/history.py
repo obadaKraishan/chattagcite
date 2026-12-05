@@ -185,23 +185,32 @@ def removal_type(
     url: str,
     removing: Rev,
     adding_parent_sha1: str | None = None,
+    earlier_sha1s: frozenset[str] | set[str] = frozenset(),
 ) -> str:
-    """The kind of removal, from the texts just before and after the removing revision.
+    """The kind of removal, from the texts just before and after the removing revision; the
+    first that fits, in this order (``article_deleted`` is decided before, from the page):
 
-    revert           the removing edit is tagged as a revert, or restores the text from
-                     before the adding edit (same content hash)
+    article_redirected  the page became a redirect (in any language)
+    revert           the removing edit carries a revert tag (undo, rollback, manual revert), or
+                     its text is an earlier version's (the content hash of the revision before
+                     the adding edit, or of any earlier revision listed)
     tag_stripped     the link without the tag, or its address without the query, is in the
                      page as often as before (the citation stayed, the tag went)
-    article_redirected  the page became a redirect
-    section_removed  a section heading went with the link
-    citation_removed the link went, and nothing above applies
+    section_removed  a section heading went with the link, or the paragraph or list that held
+                     it is gone
+    citation_removed the link went while the text around it stays
     unknown          a text is hidden
+
+    Edit summaries are never read, so a revert announced only in its summary, made without the
+    undo or rollback buttons and not restoring an earlier version exactly, is typed by its text.
     """
     if before is None or after is None:
         return "unknown"
+    if _REDIRECT.match(after):
+        return "article_redirected"
     if set(removing.tags) & REVERT_TAGS:
         return "revert"
-    if adding_parent_sha1 and removing.sha1 == adding_parent_sha1:
+    if removing.sha1 and (removing.sha1 == adding_parent_sha1 or removing.sha1 in earlier_sha1s):
         return "revert"
     stripped = patterns.strip_tag(url)
     candidates = [needles(stripped)[0]] if stripped != url else []
@@ -211,11 +220,76 @@ def removal_type(
     for needle in candidates:  # the source stayed as often as before: only the tag went
         if _count(after, needle) >= _count(before, needle) > 0:
             return "tag_stripped"
-    if _REDIRECT.match(after):
-        return "article_redirected"
     if len(_HEADING.findall(after)) < len(_HEADING.findall(before)):
         return "section_removed"
+    if block_removed(before, after, url):
+        return "section_removed"
     return "citation_removed"
+
+
+_REF = re.compile(r"<ref[^>/]*/>|<ref[^>]*>.*?</ref>", re.S | re.I)
+_TEMPLATE = re.compile(r"\{\{[^{}]*\}\}")
+_EXT = re.compile(r"\[(?:https?:)?//[^\]\s]*(?:\s([^\]]*))?\]")
+_MARKUP = re.compile(r"'{2,}|\[\[(?:[^|\]]*\|)?|\]\]|<[^>]+>|^[*#:;]+|^=+|=+$")
+#: Prose shorter than this cannot tell whether the text around a citation stayed.
+MIN_PROSE = 30
+
+
+def _prose(line: str) -> str:
+    """A line's own words: references, templates and link targets taken out."""
+    text = _REF.sub(" ", line)
+    for _ in range(3):  # nested templates, from the inside out
+        text = _TEMPLATE.sub(" ", text)
+    text = _EXT.sub(lambda m: m.group(1) or " ", text)
+    text = re.sub(r"(?:https?:)?//\S+", " ", text)  # bare links
+    text = _MARKUP.sub(" ", text.strip())
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _kept(piece: str, after_lines: list[str]) -> bool:
+    """Whether ``piece`` (prose) is still in the text, word for word or nearly."""
+    from difflib import SequenceMatcher
+
+    joined = "\n".join(after_lines)
+    if piece in joined:
+        return True
+    for line in after_lines:
+        prose = _prose(line)
+        if not prose:
+            continue
+        sm = SequenceMatcher(None, piece, prose, autojunk=False)
+        if sm.real_quick_ratio() >= 0.6 and sm.quick_ratio() >= 0.6 and sm.ratio() >= 0.6:
+            return True
+    return False
+
+
+def block_removed(before: str, after: str, url: str) -> bool:
+    """Whether the paragraph or list that held the link went with it.
+
+    The line that held the link is read without its references and templates: when its own
+    prose is long enough, it decides; when the line is little more than the citation (a list
+    item, a line of references), the lines next to it decide.
+    """
+    lines = before.splitlines()
+    hit = next((i for i, x in enumerate(lines) if has_link(x, url)), None)
+    if hit is None:
+        return False
+    after_lines = [x for x in after.splitlines() if x.strip()]
+    prose = _prose(lines[hit])
+    if len(prose) >= MIN_PROSE:
+        return not _kept(prose, after_lines)
+    near = []
+    for step in (-1, 1):
+        j = hit + step
+        while 0 <= j < len(lines) and not lines[j].strip():
+            j += step
+        # a heading bounds the block; it is not part of it
+        if 0 <= j < len(lines) and not has_link(lines[j], url) and not _HEADING.match(lines[j]):
+            near.append(lines[j].strip())
+    if not near:
+        return False
+    after_set = {x.strip() for x in after_lines}
+    return all(x not in after_set for x in near)
 
 
 def _count(text: str, needle: str) -> int:

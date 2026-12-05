@@ -100,3 +100,29 @@ def test_removal_types() -> None:
     assert history.removal_type(before, "#REDIRECT [[X]]", URL, _rev()) == "article_redirected"
     assert history.removal_type(before, "== B ==\nmore", URL, _rev()) == "section_removed"
     assert history.removal_type(before, gone, URL, _rev()) == "citation_removed"
+
+
+def test_paragraph_list_and_order_rules() -> None:
+    rev = _rev()
+    para = (
+        "Intro line that stays.\n\nThe river floods every spring and the town built a long "
+        f"wall in 1890.<ref>{{{{cite web |url={URL} |title=X}}}}</ref>\n\nNext paragraph stays."
+    )
+    ref_only = para.replace(f"<ref>{{{{cite web |url={URL} |title=X}}}}</ref>", "")
+    no_para = "Intro line that stays.\n\nNext paragraph stays."
+    assert history.removal_type(para, ref_only, URL, rev) == "citation_removed"
+    assert history.removal_type(para, no_para, URL, rev) == "section_removed"
+    # a copy-edit of the sentence with the citation gone still keeps the text around it
+    edited = ref_only.replace("long wall", "long stone wall")
+    assert history.removal_type(para, edited, URL, rev) == "citation_removed"
+    # one item of a list goes; the list stays
+    items = f"== Links ==\n* [{URL} One]\n* [https://b.org/two Two]\n* [https://c.org/3 Three]"
+    one_gone = "== Links ==\n* [https://b.org/two Two]\n* [https://c.org/3 Three]"
+    assert history.removal_type(items, one_gone, URL, rev) == "citation_removed"
+    # the whole list goes (its heading stays)
+    assert history.removal_type(items, "== Links ==\n", URL, rev) == "section_removed"
+    # a redirect comes before a revert; any earlier version's hash is a revert
+    tagged = history.Rev(9, 8, "2026-06-01T00:00:00Z", 10, -5, ("mw-undo",), "s")
+    assert history.removal_type(para, "#REDIRECT [[Y]]", URL, tagged) == "article_redirected"
+    old = history.Rev(9, 8, "2026-06-01T00:00:00Z", 10, -5, (), "h3")
+    assert history.removal_type(para, no_para, URL, old, None, frozenset({"h3"})) == "revert"

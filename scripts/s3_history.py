@@ -189,21 +189,25 @@ def run(
     max_pages: int = 0,
     seed: int = 20261205,
     redo: tuple[str, ...] = (),
+    redo_before: str = "",
 ) -> None:
     jobs = read_jsonl(PLAN)
     if redo:  # pages whose latest results hold one of these statuses are worked on again
         latest: dict[tuple[str, int], dict] = {}
         for line in read_jsonl(out):
             latest[(line["wiki"], line["page_id"])] = line
-        again = {
-            k
-            for k, line in latest.items()
-            if any(
+
+        def wanted(line: dict) -> bool:
+            if redo_before and line.get("at", "") >= redo_before:
+                return False
+            if "error" in line and "error" in redo:
+                return True
+            return any(
                 r["add_status"] in redo or r["remove_status"] in redo
                 for r in line.get("results", [])
             )
-            or ("error" in line and "error" in redo)
-        }
+
+        again = {k for k, line in latest.items() if wanted(line)}
         jobs = [j for j in jobs if (j["wiki"], j["page_id"]) in again]
         print(f"redo: {len(jobs)} pages", flush=True)
     if sample:  # a dry run: pages drawn at random until ``sample`` links, each kind present
@@ -311,6 +315,7 @@ def main() -> int:
     r.add_argument("--out", default=str(RESULTS))
     r.add_argument("--max-pages", type=int, default=0)
     r.add_argument("--redo-status", nargs="*", default=[])
+    r.add_argument("--redo-before", default="", help="only pages written before this ISO time")
     s = sub.add_parser("status")
     s.add_argument("--file", default=str(RESULTS))
     args = ap.parse_args()
@@ -322,6 +327,7 @@ def main() -> int:
             out=Path(args.out),
             max_pages=args.max_pages,
             redo=tuple(args.redo_status),
+            redo_before=args.redo_before,
         )
     else:
         print(json.dumps(status(Path(args.file)), indent=1))
