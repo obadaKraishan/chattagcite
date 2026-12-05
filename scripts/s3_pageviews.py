@@ -2,6 +2,7 @@
 
     python scripts/s3_pageviews.py plan [--end YYYYMMDD]
     python scripts/s3_pageviews.py run [--max N]
+    python scripts/s3_pageviews.py follow --end YYYYMMDD
     python scripts/s3_pageviews.py status
 
 One Analytics API call per article (``user`` agent, all access, daily), from the earliest day
@@ -20,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
+import time
 from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
@@ -39,7 +42,36 @@ BUDGET = 17_000
 API = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article"
 
 
-def plan(end: str = "") -> dict:
+def other_batch_running() -> bool:
+    """Whether another project's Wikimedia batch is running (batches then go one at a time)."""
+    out = subprocess.run(["pgrep", "-f", "cancerpulse"], capture_output=True, text=True)
+    return bool(out.stdout.strip())
+
+
+def follow(end: str, history_plan: Path = Path("data/interim/history/plan.jsonl")) -> None:
+    """Fetch each article once the history has worked on its page; pause while another
+    project's batch runs; stop when every article of the history's plan is done."""
+    history_pages = {(j["wiki"], j["page_id"]) for j in read_jsonl(history_plan)}
+    while True:
+        if other_batch_running():
+            print(f"{now_utc()} another project's batch is running: waiting", flush=True)
+            time.sleep(300)
+            continue
+        done_pages = {(x["wiki"], x["page_id"]) for x in read_jsonl(HISTORY)}
+        plan(end, only=done_pages)
+        before = len(read_jsonl(SERIES))
+        run(max_n=500, quiet_check=other_batch_running)
+        fetched = len(read_jsonl(SERIES)) - before
+        left = status()["articles_left"]
+        history_left = len(history_pages - done_pages)
+        if fetched == 0 and history_left == 0 and left == 0:
+            print(f"{now_utc()} done", flush=True)
+            return
+        if fetched == 0:
+            time.sleep(120)
+
+
+def plan(end: str = "", only: set | None = None) -> dict:
     links = [r for r in read(TABLES / "links.parquet") if r["namespace"] == 0]
     hist = read_history(HISTORY)
     hosts = {}
@@ -51,6 +83,8 @@ def plan(end: str = "") -> dict:
     pages: dict[tuple[str, int], dict] = {}
     for r in links:
         if not r["page_exists"]:
+            continue
+        if only is not None and (r["wiki"], r["page_id"]) not in only:
             continue
         h = hist.get(r["link_id"], {})
         start = h.get("added_at", "")[:10].replace("-", "") or r["first_seen"].strftime("%Y%m%d")
@@ -76,7 +110,7 @@ def plan(end: str = "") -> dict:
         "articles": len(out),
         "editions": len({p["wiki"] for p in out}),
         "end": last,
-        "earliest_start": min(p["start"] for p in out),
+        "earliest_start": min((p["start"] for p in out), default=None),
         "links_with_dated_start": sum(
             1 for r in links if hist.get(r["link_id"], {}).get("added_at")
         ),
@@ -97,7 +131,7 @@ def read_jsonl(path: Path) -> list[dict]:
         return [json.loads(x) for x in fh if x.strip()]
 
 
-def run(max_n: int = 0) -> None:
+def run(max_n: int = 0, quiet_check=None) -> None:
     jobs = read_jsonl(PLAN)
     done = {(e["wiki"], e["page_id"]) for e in read_jsonl(SERIES)}
     client = Client(
@@ -111,6 +145,8 @@ def run(max_n: int = 0) -> None:
         if (p["wiki"], p["page_id"]) in done:
             continue
         if max_n and n >= max_n:
+            break
+        if quiet_check is not None and n % 50 == 0 and quiet_check():
             break
         line = {k: p[k] for k in ("wiki", "page_id", "start", "end")}
         try:
@@ -137,7 +173,7 @@ def run(max_n: int = 0) -> None:
         with SERIES.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(line, sort_keys=True) + "\n")
         n += 1
-        if n % 200 == 0 or max_n:
+        if n % 200 == 0:
             print(
                 f"{now_utc()} articles {n} (+{len(done)} before) {p['wiki']} {line['status']}",
                 flush=True,
@@ -161,12 +197,16 @@ def main() -> int:
     p.add_argument("--end", default="")
     r = sub.add_parser("run")
     r.add_argument("--max", type=int, default=0)
+    f = sub.add_parser("follow")
+    f.add_argument("--end", required=True)
     sub.add_parser("status")
     args = ap.parse_args()
     if args.cmd == "plan":
         print(json.dumps(plan(args.end), indent=1))
     elif args.cmd == "run":
         run(args.max)
+    elif args.cmd == "follow":
+        follow(args.end)
     else:
         print(json.dumps(status(), indent=1))
     return 0
