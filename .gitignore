@@ -12,6 +12,9 @@ data/raw/
 data/interim/
 # The request lock of the HTTP client (it paces requests across processes)
 data/.request.lock
+# The usage log: every request with its path and query string, which can hold page ids of user
+# pages. It stays on the machine that made the requests; data/usage_daily.csv summarizes it.
+data/usage_log.csv
 
 # Secrets
 *.env
