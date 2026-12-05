@@ -23,6 +23,7 @@ from collections import Counter
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import unquote
 
 from chattagcite import eventstream
 from chattagcite.http import BudgetExceeded, Client, Limits, now_utc
@@ -199,6 +200,12 @@ def compare(start: str, hours: float) -> dict:
         for r in read(Path("data/interim/tables/enwiki_filter_additions.parquet"))
         if begin <= r["timestamp"] < end
     ]
+
+    # The stream percent-encodes a link's query separators (%3F, %3D, %26): compare decoded.
+    for r in en:
+        r["url"] = unquote(r["url"])
+    for r in filt:
+        r["url"] = unquote(r["url"])
 
     def listed(rows: list[dict], rev: str) -> set[tuple]:
         return {(r[rev], r["url"]) for r in rows if r[rev] is not None}
