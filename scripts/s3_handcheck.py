@@ -3,6 +3,7 @@ the agreement.
 
     python scripts/s3_handcheck.py make [--n 100 --seed 20261206]
     python scripts/s3_handcheck.py score [--exclude ROW ... --name FILE.json]
+    python scripts/s3_handcheck.py score-after [--exclude ROW ...]   # in-sample, refined rules
 
 ``make`` draws removals whose rules' type is known, about equally from each type, with a fixed
 seed, from the history results written with the final rules; it writes
@@ -128,6 +129,46 @@ def score(exclude: list[int], name: str) -> dict:
     return res
 
 
+def key_after() -> list[dict]:
+    """The key with the rules' types as the latest results give them (after the rules were
+    refined on these same rows: an in-sample check, not a new estimate)."""
+    with KEY.open(newline="", encoding="utf-8") as fh:
+        key = list(csv.DictReader(fh))
+    urls: dict[str, str] = {}
+    with PLAN.open(encoding="utf-8") as fh:
+        for line in fh:
+            for tk in json.loads(line)["tasks"]:
+                urls[tk["key"]] = tk["url"]
+    latest: dict[tuple[str, int], dict] = {}
+    with HISTORY.open(encoding="utf-8") as fh:
+        for line in fh:
+            d = json.loads(line)
+            latest[(d["wiki"], d["page_id"])] = d
+    out = []
+    for k in key:
+        line = latest[(k["wiki"], int(k["page_id"]))]
+        rev = int(k["rev_id"]) if k["rev_id"] else None
+        match = [
+            r
+            for r in line["results"]
+            if urls.get(r["key"]) == k["url"] and (r.get("removed_rev") or None) == rev
+        ]
+        if len({r["removal_type"] for r in match}) != 1:
+            raise SystemExit(f"row {k['row']}: no single result in the latest line")
+        out.append({**k, "rule_type": match[0]["removal_type"], "rule_type_drawn": k["rule_type"]})
+    return out
+
+
+def score_after(exclude: list[int], name: str) -> dict:
+    key = key_after()
+    res = handcheck.score(handcheck.read_labels(BOOK), key, exclude=set(exclude))
+    res["in_sample"] = True
+    res["rows_whose_rules_type_changed"] = sum(k["rule_type"] != k["rule_type_drawn"] for k in key)
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    (RESULTS / name).write_text(json.dumps(res, indent=1))
+    return res
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -137,8 +178,16 @@ def main() -> int:
     sc = sub.add_parser("score")
     sc.add_argument("--exclude", type=int, nargs="*", default=[])
     sc.add_argument("--name", default="handcheck_agreement.json")
+    sa = sub.add_parser("score-after")
+    sa.add_argument("--exclude", type=int, nargs="*", default=[])
+    sa.add_argument("--name", default="handcheck_agreement_in_sample.json")
     args = ap.parse_args()
-    res = make(args.n, args.seed) if args.cmd == "make" else score(args.exclude, args.name)
+    if args.cmd == "make":
+        res = make(args.n, args.seed)
+    elif args.cmd == "score":
+        res = score(args.exclude, args.name)
+    else:
+        res = score_after(args.exclude, args.name)
     print(json.dumps(res, indent=1))
     return 0
 
