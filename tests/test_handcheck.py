@@ -81,8 +81,13 @@ def test_labels_are_read_back_and_scored(tmp_path: Path) -> None:
     wb.save(book)
     labels = handcheck.read_labels(book)
     res = handcheck.score(labels, list(csv.DictReader(key.open())))
-    assert res["labelled"] == 7 and res["agree"] == 4 and res["person_not_removed"] == 3
-    assert res["sure_labelled"] == 3 and res["labels_outside_the_choices"] == []
+    assert res["all"]["labelled"] == 7 and res["all"]["agree"] == 4
+    assert res["person_not_removed"] == 3 and res["labels_outside_the_choices"] == []
+    assert res["sure"]["labelled"] == 3
+    assert sum(v["agree"] for v in res["all"]["by_rule_type"].values()) == 4
+    assert res["all"]["by_person_type"]["not_removed"] == {"labelled": 3, "agree": 0}
+    left = handcheck.score(labels, list(csv.DictReader(key.open())), exclude={1, 2})
+    assert left["all"]["labelled"] == 5 and left["rows_left_out"] == [1, 2]
     assert handcheck.kappa([("a", "a"), ("a", "b"), ("b", "b"), ("b", "b")]) == 0.5
     assert handcheck.kappa([]) is None
     assert handcheck.tag_text("chatgpt|copilot") == "utm_source=chatgpt.com; utm_source=copilot.com"

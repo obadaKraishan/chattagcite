@@ -2,7 +2,7 @@
 the agreement.
 
     python scripts/s3_handcheck.py make [--n 100 --seed 20261206]
-    python scripts/s3_handcheck.py score
+    python scripts/s3_handcheck.py score [--exclude ROW ... --name FILE.json]
 
 ``make`` draws removals whose rules' type is known, about equally from each type, with a fixed
 seed, from the history results written with the final rules; it writes
@@ -117,12 +117,14 @@ def make(n: int, seed: int) -> dict:
     return summary
 
 
-def score() -> dict:
+def score(exclude: list[int], name: str) -> dict:
     with KEY.open(newline="", encoding="utf-8") as fh:
         key = list(csv.DictReader(fh))
-    res = handcheck.score(handcheck.read_labels(BOOK), key)
+    labels = handcheck.read_labels(BOOK)
+    res = handcheck.score(labels, key, exclude=set(exclude))
+    res["notes_written"] = sum(1 for v in labels.values() if v.get("note"))
     RESULTS.mkdir(parents=True, exist_ok=True)
-    (RESULTS / "handcheck_agreement.json").write_text(json.dumps(res, indent=1))
+    (RESULTS / name).write_text(json.dumps(res, indent=1))
     return res
 
 
@@ -132,9 +134,11 @@ def main() -> int:
     m = sub.add_parser("make")
     m.add_argument("--n", type=int, default=100)
     m.add_argument("--seed", type=int, default=20261206)
-    sub.add_parser("score")
+    sc = sub.add_parser("score")
+    sc.add_argument("--exclude", type=int, nargs="*", default=[])
+    sc.add_argument("--name", default="handcheck_agreement.json")
     args = ap.parse_args()
-    res = make(args.n, args.seed) if args.cmd == "make" else score()
+    res = make(args.n, args.seed) if args.cmd == "make" else score(args.exclude, args.name)
     print(json.dumps(res, indent=1))
     return 0
 

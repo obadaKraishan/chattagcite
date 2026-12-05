@@ -224,35 +224,56 @@ def kappa(pairs: list[tuple[str, str]]) -> float | None:
     return None if pe == 1 else round((po - pe) / (1 - pe), 3)
 
 
-def score(labels: dict[int, dict[str, str]], key: list[dict[str, Any]]) -> dict[str, Any]:
-    """Agreement by the rules' type, the confusion table and kappa (labelled rows only)."""
+def _agreement(pairs: list[tuple[str, str]]) -> dict[str, Any]:
+    """Counts, kappa, agreement by the rules' type and by the person's, and the confusion."""
+    return {
+        "labelled": len(pairs),
+        "agree": sum(a == b for a, b in pairs),
+        "share": round(sum(a == b for a, b in pairs) / len(pairs), 3) if pairs else None,
+        "kappa": kappa(pairs),
+        "by_rule_type": {
+            t: {
+                "labelled": sum(a == t for a, _ in pairs),
+                "agree": sum(a == b == t for a, b in pairs),
+            }
+            for t in RULE_TYPES
+        },
+        "by_person_type": {
+            t: {
+                "labelled": sum(b == t for _, b in pairs),
+                "agree": sum(a == b == t for a, b in pairs),
+            }
+            for t in TYPES
+        },
+        "confusion": {f"{a} -> {b}": c for (a, b), c in sorted(Counter(pairs).items())},
+    }
+
+
+def score(
+    labels: dict[int, dict[str, str]],
+    key: list[dict[str, Any]],
+    exclude: set[int] | frozenset[int] = frozenset(),
+) -> dict[str, Any]:
+    """Agreement between the rules' types and the person's labels (labelled rows only), for
+    every row and for the rows marked sure; rows in ``exclude`` are left out."""
     pairs = []
     sure_pairs = []
     for k in key:
-        lab = labels.get(int(k["row"]), {})
+        row = int(k["row"])
+        if row in exclude:
+            continue
+        lab = labels.get(row, {})
         mine = lab.get("your_type", "")
         if not mine:
             continue
         pairs.append((k["rule_type"], mine))
         if lab.get("sure", "").lower() == "yes":
             sure_pairs.append((k["rule_type"], mine))
-    per_type = {
-        t: {
-            "labelled": sum(a == t for a, _ in pairs),
-            "agree": sum(a == b == t for a, b in pairs),
-        }
-        for t in RULE_TYPES
-    }
     return {
         "rows": len(key),
-        "labelled": len(pairs),
-        "agree": sum(a == b for a, b in pairs),
-        "kappa": kappa(pairs),
-        "sure_labelled": len(sure_pairs),
-        "sure_agree": sum(a == b for a, b in sure_pairs),
-        "sure_kappa": kappa(sure_pairs),
-        "by_rule_type": per_type,
+        "rows_left_out": sorted(exclude),
+        "all": _agreement(pairs),
+        "sure": _agreement(sure_pairs),
         "person_not_removed": sum(b == "not_removed" for _, b in pairs),
-        "confusion": {f"{a} -> {b}": c for (a, b), c in sorted(Counter(pairs).items())},
         "labels_outside_the_choices": sorted({b for _, b in pairs if b not in TYPES}),
     }
