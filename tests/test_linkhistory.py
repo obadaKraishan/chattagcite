@@ -1,0 +1,226 @@
+"""The page-level history search on invented histories (no real page text)."""
+
+from typing import Any
+
+from chattagcite import history, linkhistory
+from chattagcite.linkhistory import Task
+
+URL = "https://news.example.org/story/123?utm_source=chatgpt.com"
+URL2 = "https://other.example.net/a/b/c?x=1&utm_source=chatgpt.com"
+
+
+def ts(i: int) -> str:
+    return f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}T12:00:00Z"
+
+
+class FakeWiki:
+    """One page's revisions: ``texts[i]`` is revision i's text (None: hidden), at ts(i)."""
+
+    def __init__(
+        self,
+        texts: list[str | None],
+        tags: dict[int, tuple[str, ...]] | None = None,
+        missing: bool = False,
+        page_size: int = 3,
+        content_page: int = 50,
+    ) -> None:
+        self.texts, self.tags, self.missing = texts, tags or {}, missing
+        self.page_size, self.content_page = page_size, content_page
+        self.calls: list[dict] = []
+
+    def rev(self, i: int) -> dict[str, Any]:
+        text = self.texts[i]
+        return {
+            "revid": 1000 + i,
+            "parentid": 999 + i if i else 0,
+            "timestamp": ts(i),
+            "size": len(text or "") + 1,
+            "tags": list(self.tags.get(i, ())),
+            "sha1": f"h{hash(text)}",
+        }
+
+    def action(self, host: str, params: dict) -> Any:
+        self.calls.append(params)
+        assert "user" not in params.get("rvprop", "") and "comment" not in params.get("rvprop", "")
+        if self.missing:
+            return {
+                "query": {"pages": [{"pageid": int(params.get("pageids", 0)), "missing": True}]}
+            }
+        if "revids" in params:
+            ids = [int(x) - 1000 for x in params["revids"].split("|")]
+            skip = int(params.get("rvcontinue", 0))
+            out = []
+            for i in ids[skip : skip + self.content_page]:
+                main = {"texthidden": True} if self.texts[i] is None else {"content": self.texts[i]}
+                out.append({"revid": 1000 + i, "slots": {"main": main}})
+            data: dict[str, Any] = {"query": {"pages": [{"revisions": out}]}}
+            if skip + self.content_page < len(ids):
+                data["continue"] = {"rvcontinue": str(skip + self.content_page)}
+            return data
+        lo, hi = params["rvstart"], params["rvend"]
+        idx = [i for i in range(len(self.texts)) if lo <= ts(i) <= hi]
+        skip = int(params.get("rvcontinue", 0))
+        chunk = idx[skip : skip + self.page_size]
+        data = {"query": {"pages": [{"revisions": [self.rev(i) for i in chunk]}]}}
+        if skip + self.page_size < len(idx):
+            data["continue"] = {"rvcontinue": str(skip + self.page_size), "continue": "||"}
+        return data
+
+
+def page_texts(n: int, add: int, remove: int | None = None, url: str = URL) -> list[str | None]:
+    out: list[str | None] = []
+    for i in range(n):
+        body = f"== A ==\nrev {i}\n== B ==\nmore"
+        if i >= add and (remove is None or i < remove):
+            body = f"== A ==\nrev {i} <ref>{url}</ref>\n== B ==\nmore"
+        out.append(body)
+    return out
+
+
+def task(**kw: Any) -> Task:
+    base = {"key": "k", "url": URL, "add_start": ts(0), "add_end": ts(29)}
+    base.update(kw)
+    return Task(**base)
+
+
+def test_adding_revision_found_and_counted() -> None:
+    wiki = FakeWiki(page_texts(30, add=17))
+    c = linkhistory.Counting(wiki)
+    [res] = linkhistory.run_page(c, "xx", 5, [task()])
+    assert res.add_status == "found" and res.added_rev == 1017 and res.added_at == ts(17)
+    assert res.remove_status == "" and res.revisions == 30
+    assert c.calls == len(wiki.calls) <= 10 + 4  # listing pages, then a few content calls
+
+
+def test_created_with_link_and_link_absent_at_the_end() -> None:
+    [res] = linkhistory.run_page(FakeWiki(page_texts(10, add=0)), "xx", 5, [task()])
+    assert res.add_status == "created_with_link" and res.added_rev == 1000
+    [res] = linkhistory.run_page(FakeWiki(page_texts(10, add=99)), "xx", 5, [task()])
+    assert res.add_status == "not_in_source"
+
+
+def test_removal_found_and_typed() -> None:
+    texts = page_texts(40, add=8, remove=21)
+    [res] = linkhistory.run_page(
+        FakeWiki(texts), "xx", 5, [task(add_end=ts(15), gone=True, remove_end=ts(39))]
+    )
+    assert (res.added_rev, res.removed_rev) == (1008, 1021)
+    assert res.remove_status == "found" and res.removal_type == "citation_removed"
+    # the tag was stripped: the same address stays without it
+    texts = page_texts(40, add=8, remove=21)
+    for i in range(21, 40):
+        texts[i] = f"== A ==\nrev {i} <ref>{history.patterns.strip_tag(URL)}</ref>\n== B ==\nmore"
+    [res] = linkhistory.run_page(
+        FakeWiki(texts), "xx", 5, [task(add_end=ts(15), gone=True, remove_end=ts(39))]
+    )
+    assert res.removal_type == "tag_stripped"
+    # a revert, by its edit tag
+    [res] = linkhistory.run_page(
+        FakeWiki(page_texts(40, add=8, remove=21), tags={21: ("mw-undo",)}),
+        "xx",
+        5,
+        [task(add_end=ts(15), gone=True, remove_end=ts(39))],
+    )
+    assert res.removal_type == "revert" and res.removed_tags == "mw-undo"
+    # a redirect, in another language
+    texts = page_texts(40, add=8, remove=21)
+    texts[21:] = ["#ПЕРЕНАПРАВЛЕНИЕ [[Другая статья]]"] * 19
+    [res] = linkhistory.run_page(
+        FakeWiki(texts), "xx", 5, [task(add_end=ts(15), gone=True, remove_end=ts(39))]
+    )
+    assert res.removal_type == "article_redirected"
+
+
+def test_missing_page_hidden_text_and_still_in_source() -> None:
+    [res] = linkhistory.run_page(
+        FakeWiki(page_texts(5, add=1), missing=True), "xx", 5, [task(gone=True, remove_end=ts(9))]
+    )
+    assert res.add_status == "page_missing" and res.removal_type == "article_deleted"
+    texts = page_texts(30, add=17)
+    texts[29] = None
+    [res] = linkhistory.run_page(FakeWiki(texts), "xx", 5, [task()])
+    assert res.add_status == "hidden_text"
+    [res] = linkhistory.run_page(
+        FakeWiki(page_texts(30, add=3)),
+        "xx",
+        5,
+        [task(add_end=ts(10), gone=True, remove_end=ts(29))],
+    )
+    assert res.remove_status == "still_in_source" and res.removal_type == "unknown"
+
+
+def test_search_goes_back_when_already_there() -> None:
+    # the window starts at revision 20, but the link was added at revision 6 (a draft moved)
+    wiki = FakeWiki(page_texts(30, add=6))
+    [res] = linkhistory.run_page(wiki, "xx", 5, [task(add_start=ts(20))])
+    assert res.add_status == "found" and res.added_rev == 1006
+    assert any(p.get("rvend") == ts(20) for p in wiki.calls)  # it listed older revisions
+
+
+def test_known_adding_revision_from_the_filter_route() -> None:
+    wiki = FakeWiki(page_texts(30, add=4, remove=9))
+    t = task(add_start=ts(4), add_end=ts(4), gone=True, remove_end=ts(20), known_add_rev=1004)
+    [res] = linkhistory.run_page(wiki, "xx", 5, [t])
+    assert res.add_status == "filter_route" and res.removed_rev == 1009
+    t = task(add_start=ts(4), add_end=ts(4), gone=True, remove_end=ts(20), known_add_rev=77)
+    [res] = linkhistory.run_page(FakeWiki(page_texts(30, add=4)), "xx", 5, [t])
+    assert res.add_status == "add_rev_not_listed" and res.remove_status == "skipped"
+
+
+def test_links_of_one_page_share_texts() -> None:
+    texts = page_texts(60, add=20)
+    texts = [
+        t.replace("more", f"more <ref>{URL2}</ref>") if i >= 20 else t for i, t in enumerate(texts)
+    ]
+    one = FakeWiki(list(texts))
+    linkhistory.run_page(one, "xx", 5, [task(add_end=ts(59))])
+    both = FakeWiki(list(texts))
+    res = linkhistory.run_page(
+        both, "xx", 5, [task(add_end=ts(59)), task(key="k2", url=URL2, add_end=ts(59))]
+    )
+    assert [r.added_rev for r in res] == [1020, 1020]
+    assert len(both.calls) == len(one.calls)  # the second link costs nothing
+
+
+def test_k_follows_page_size_and_content_continues() -> None:
+    big = page_texts(30, add=12)
+    big = [t + "x" * 600_000 for t in big]
+    wiki = FakeWiki(big, content_page=1)
+    [res] = linkhistory.run_page(wiki, "xx", 5, [task()])
+    assert res.added_rev == 1012
+    assert linkhistory.choose_k(linkhistory.list_revisions(wiki, "xx", 5, ts(0), ts(29))[0]) == 2
+    contents = [c for c in wiki.calls if "revids" in c]
+    assert max(len(c["revids"].split("|")) for c in contents) <= 2
+    assert any("rvcontinue" in c for c in contents)
+
+
+def test_no_revisions_and_nothing_after_the_adding_one() -> None:
+    [res] = linkhistory.run_page(
+        FakeWiki(page_texts(3, add=0)), "xx", 5, [task(add_start=ts(5), add_end=ts(9))]
+    )
+    assert res.add_status in ("no_revisions", "created_with_link")
+    [res] = linkhistory.run_page(
+        FakeWiki(page_texts(5, add=4)), "xx", 5, [task(add_end=ts(4), gone=True, remove_end=ts(4))]
+    )
+    assert res.add_status == "found" and res.remove_status == "no_revision_after"
+
+
+def test_removal_type_rules_for_bases_and_redirects() -> None:
+    rev = history.Rev(9, 8, ts(9), 10, -5, (), "s")
+    before = f"a <ref>{URL}</ref> b <ref>https://news.example.org/story/123</ref>"
+    after = "a b <ref>https://news.example.org/story/123</ref>"
+    assert history.removal_type(before, after, URL, rev) == "citation_removed"
+    after2 = "a <ref>https://www.news.example.org/story/123?ref=x</ref> b"
+    assert history.removal_type(f"a <ref>{URL}</ref> b", after2, URL, rev) == "tag_stripped"
+    assert history.removal_type(before, "#WEITERLEITUNG [[Ziel]]", URL, rev) == (
+        "article_redirected"
+    )
+    assert history.base_needle("https://e.org/?utm_source=chatgpt.com") is None
+    rev_tagged = history.Rev(9, 8, ts(9), 10, -5, ("mw-manual-revert",), "s")
+    stripped_after = f"a <ref>{history.patterns.strip_tag(URL)}</ref> b"
+    assert history.removal_type(f"a <ref>{URL}</ref> b", stripped_after, URL, rev_tagged) == (
+        "revert"
+    )
+    assert history.has_link("x news.example.org/story/123?utm_source=chatgpt.com", URL)
+    enc = "https://e.org/%C3%A9t%C3%A9/page?utm_source=chatgpt.com"
+    assert history.has_link("see https://e.org/été/page?utm_source=chatgpt.com", enc)

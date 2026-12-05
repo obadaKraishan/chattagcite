@@ -1,0 +1,393 @@
+"""The history of each tagged article link: the revision that added it and, for a link that is
+gone, the revision that removed it and how.
+
+The work is done page by page. A page's revisions are listed once (ids, times, sizes, edit tags
+and content hashes; never the user or the edit summary) over the window that all its links
+need. Each link is then found by a k-ary search over that list: a call fetches the text of a
+few revisions, each text is searched for the link in memory, and the window narrows until one
+revision remains. Texts are kept in memory only while the page is worked on, shared by all its
+links, and never written anywhere. What leaves this module are revision ids, times, size
+changes, edit tags, statuses and removal types.
+
+Windows (all times UTC):
+
+- a link that first appears in a snapshot after the edition's first was added after the start
+  of the previous run (the 1st of that month) and before the end of its first snapshot's dump;
+  if it is already in the page at the start, the search goes back further (a draft moved to
+  the article namespace keeps its page id and history);
+- a link in the edition's first snapshot was added after ``EARLIEST`` and survived to it;
+- a gone link was removed after it was added and before the end of the dump of the first
+  snapshot that no longer holds it;
+- a link that the English filter route saw being added (a known revision) is searched for its
+  removal from that revision on.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from chattagcite import history
+from chattagcite.history import Rev
+
+#: ChatGPT's public release (30 November 2022): no chatbot tag can be older.
+EARLIEST = "2022-11-30T00:00:00Z"
+#: About this much page text per content call, so a call stays fast and inside the API's
+#: result size; the search tests ``k`` revisions per call, between 2 and ``K_MAX``.
+MAX_CALL_BYTES = 1_500_000
+K_MAX = 8
+K_MIN = 2
+
+
+@dataclass(frozen=True)
+class Task:
+    """One link of a page and what to find for it."""
+
+    key: str
+    url: str
+    add_start: str  # a soft lower bound of the add search
+    add_end: str  # the link is in the page at the last revision at or before this time
+    gone: bool = False
+    remove_end: str = ""  # a gone link is absent at the last revision at or before this time
+    known_add_rev: int | None = None  # the filter route already knows the adding revision
+
+
+@dataclass
+class Result:
+    """What was found for one link. Statuses:
+
+    add_status: found | created_with_link | filter_route | not_in_source | added_before_earliest
+        | hidden_text | no_revisions | add_rev_not_listed | page_missing
+    remove_status ('' for a link still present): found | still_in_source | no_revision_after
+        | hidden_text | page_missing | skipped
+    """
+
+    key: str
+    add_status: str = ""
+    added_rev: int | None = None
+    added_at: str = ""
+    added_delta: int | None = None
+    added_tags: str = ""
+    remove_status: str = ""
+    removed_rev: int | None = None
+    removed_at: str = ""
+    removed_delta: int | None = None
+    removed_tags: str = ""
+    removal_type: str = ""
+    revisions: int = 0
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class Counting:
+    """A client wrapper that counts Action API calls."""
+
+    def __init__(self, client: Any) -> None:
+        self.client = client
+        self.calls = 0
+
+    def action(self, host: str, params: dict[str, Any]) -> dict[str, Any]:
+        self.calls += 1
+        return self.client.action(host, params)
+
+
+def list_revisions(
+    client: Any, host: str, page_id: int, start: str, end: str
+) -> tuple[list[Rev], bool]:
+    """The page's revisions from ``start`` to ``end``, oldest first; and whether it is missing."""
+    params = {
+        "prop": "revisions",
+        "pageids": str(page_id),
+        "rvprop": "ids|timestamp|size|tags|sha1",
+        "rvlimit": "max",
+        "rvdir": "newer",
+        "rvstart": start,
+        "rvend": end,
+    }
+    out: list[Rev] = []
+    prev: int | None = None
+    while True:
+        data = client.action(host, params)
+        pages = data.get("query", {}).get("pages", [])
+        if not pages or pages[0].get("missing") or pages[0].get("invalid"):
+            return [], True
+        for r in pages[0].get("revisions", []):
+            size = r.get("size", 0)
+            out.append(
+                Rev(
+                    revid=r["revid"],
+                    parentid=r.get("parentid", 0),
+                    timestamp=r["timestamp"],
+                    size=size,
+                    delta=size - prev if prev is not None else None,
+                    tags=tuple(r.get("tags", [])),
+                    sha1=r.get("sha1", ""),
+                )
+            )
+            prev = size
+        if "continue" not in data:
+            return out, False
+        params = {**params, **data["continue"]}
+
+
+def fetch_texts(client: Any, host: str, revids: list[int]) -> dict[int, str | None]:
+    """The text of each revision, in memory only; None when hidden or not returned.
+
+    Follows the API's continuation when a large answer is split.
+    """
+    out: dict[int, str | None] = {}
+    for i in range(0, len(revids), history.MAX_CONTENT_REVS):
+        params: dict[str, Any] = {
+            "prop": "revisions",
+            "revids": "|".join(map(str, revids[i : i + history.MAX_CONTENT_REVS])),
+            "rvprop": "ids|content",
+            "rvslots": "main",
+        }
+        while True:
+            data = client.action(host, params)
+            for page in data.get("query", {}).get("pages", []):
+                for r in page.get("revisions", []):
+                    main = r.get("slots", {}).get("main", {})
+                    if main.get("texthidden"):
+                        out[r["revid"]] = None
+                    elif "content" in main:
+                        out[r["revid"]] = main["content"]
+            if "continue" not in data:
+                break
+            params = {**params, **data["continue"]}
+    return out
+
+
+def choose_k(revs: list[Rev]) -> int:
+    """How many revisions one content call may ask for, from the page's largest size."""
+    biggest = max((r.size for r in revs), default=0)
+    if biggest <= 0:
+        return K_MAX
+    return max(K_MIN, min(K_MAX, MAX_CALL_BYTES // biggest))
+
+
+def last_at_or_before(revs: list[Rev], when: str) -> int:
+    """The index of the last revision at or before ``when`` (-1 if none)."""
+    idx = -1
+    for i, r in enumerate(revs):
+        if r.timestamp <= when:
+            idx = i
+        else:
+            break
+    return idx
+
+
+def first_at_or_after(revs: list[Rev], when: str) -> int:
+    for i, r in enumerate(revs):
+        if r.timestamp >= when:
+            return i
+    return len(revs)
+
+
+class Hidden(Exception):
+    """A text the search needed is hidden."""
+
+
+@dataclass
+class Page:
+    """One page's revisions and the texts read so far (in memory only)."""
+
+    client: Any
+    host: str
+    page_id: int
+    revs: list[Rev] = field(default_factory=list)
+    texts: dict[int, str | None] = field(default_factory=dict)
+    k: int = K_MAX
+    start: str = ""
+    end: str = ""
+
+    def load(self, start: str, end: str) -> bool:
+        """List the revisions; False if the page no longer exists."""
+        self.revs, missing = list_revisions(self.client, self.host, self.page_id, start, end)
+        self.start, self.end = start, end
+        self.k = choose_k(self.revs)
+        return not missing
+
+    def extend_back(self, start: str) -> None:
+        """List older revisions, down to ``start``, before the ones already listed."""
+        if start >= self.start:
+            return
+        older, _ = list_revisions(self.client, self.host, self.page_id, start, self.start)
+        known = {r.revid for r in self.revs}
+        self.revs = [r for r in older if r.revid not in known] + self.revs
+        self.start = start
+        self.k = choose_k(self.revs)
+
+    def ensure(self, idx: list[int]) -> None:
+        want = [self.revs[i].revid for i in idx if self.revs[i].revid not in self.texts]
+        for j in range(0, len(want), self.k):
+            chunk = want[j : j + self.k]
+            got = fetch_texts(self.client, self.host, chunk)
+            for revid in chunk:
+                self.texts[revid] = got.get(revid)
+
+    def present(self, i: int, url: str) -> bool | None:
+        return history.has_link(self.texts.get(self.revs[i].revid), url)
+
+    def search(
+        self, lo: int, hi: int, pred: Callable[[int], bool | None], must: int | None = None
+    ) -> int:
+        """The first index in ``lo..hi`` where ``pred`` is True, ``hi`` assumed True.
+
+        ``must`` is asked in the first round with the search's own points. Raises Hidden.
+        """
+        n = hi - lo + 1
+        first = {"done": must is None}
+
+        def probe(js: list[int]) -> dict[int, bool | None]:
+            idx = [lo + j for j in js]
+            if not first["done"]:
+                idx.append(must)  # type: ignore[arg-type]
+                first["done"] = True
+            self.ensure(idx)
+            return {j: pred(lo + j) for j in js}
+
+        found, _ = history.kary_search(n, probe, k=self.k)
+        if found is None:
+            raise Hidden
+        return lo + found
+
+
+def run_page(client: Any, host: str, page_id: int, tasks: list[Task]) -> list[Result]:
+    """Find the adding and removing revisions of each task's link on one page."""
+    page = Page(client, host, page_id)
+    start = min(t.add_start for t in tasks)
+    end = max(max(t.add_end, t.remove_end) for t in tasks)
+    if not page.load(start, end):
+        return [
+            Result(
+                t.key,
+                add_status="page_missing",
+                remove_status="page_missing" if t.gone else "",
+                removal_type="article_deleted" if t.gone else "",
+            )
+            for t in tasks
+        ]
+    return [_run_task(page, t) for t in tasks]
+
+
+def _verify(page: Page, i: int, pred: Callable[[int], bool | None]) -> bool | None:
+    page.ensure([i])
+    return pred(i)
+
+
+def _run_task(page: Page, t: Task) -> Result:
+    res = Result(t.key)
+    revs = page.revs
+    res.revisions = len(revs)
+    # 1. the adding revision
+    if t.known_add_rev is not None:
+        a = next((i for i, r in enumerate(revs) if r.revid == t.known_add_rev), None)
+        if a is None:
+            res.add_status = "add_rev_not_listed"
+            return _skip_removal(res, t)
+        ok = _verify(page, a, lambda i: page.present(i, t.url))
+        if ok is None:
+            res.add_status = "hidden_text"
+            return _skip_removal(res, t)
+        if not ok:
+            res.add_status = "not_in_source"
+            return _skip_removal(res, t)
+        res.add_status = "filter_route"
+    else:
+        a_or_status = _find_add(page, t)
+        if isinstance(a_or_status, str):
+            res.add_status = a_or_status
+            return _skip_removal(res, t)
+        a = a_or_status
+        revs = page.revs  # the list may have grown backwards
+        res.revisions = len(revs)
+        res.add_status = "created_with_link" if revs[a].parentid == 0 else "found"
+    rev = revs[a]
+    res.added_rev, res.added_at = rev.revid, rev.timestamp
+    res.added_delta = rev.size if rev.parentid == 0 else rev.delta
+    res.added_tags = "|".join(rev.tags)
+    if not t.gone:
+        return res
+    # 2. the removing revision
+    e = last_at_or_before(revs, t.remove_end)
+    if e <= a:
+        res.remove_status = "no_revision_after"
+        res.removal_type = "unknown"
+        return res
+
+    def absent(i: int) -> bool | None:
+        p = page.present(i, t.url)
+        return None if p is None else not p
+
+    try:
+        r = page.search(a + 1, e, absent, must=e)
+    except Hidden:
+        res.remove_status, res.removal_type = "hidden_text", "unknown"
+        return res
+    page.ensure([e])
+    end_absent = absent(e)
+    if end_absent is None:
+        res.remove_status, res.removal_type = "hidden_text", "unknown"
+        return res
+    if not end_absent:
+        res.remove_status, res.removal_type = "still_in_source", "unknown"
+        return res
+    page.ensure([r - 1, r])
+    removing = revs[r]
+    adding_parent = next((x.sha1 for x in revs if x.revid == rev.parentid), None)
+    res.remove_status = "found"
+    res.removed_rev, res.removed_at = removing.revid, removing.timestamp
+    res.removed_delta = removing.delta
+    res.removed_tags = "|".join(removing.tags)
+    res.removal_type = history.removal_type(
+        page.texts.get(revs[r - 1].revid),
+        page.texts.get(removing.revid),
+        t.url,
+        removing,
+        adding_parent,
+    )
+    return res
+
+
+def _skip_removal(res: Result, t: Task) -> Result:
+    if t.gone:
+        res.remove_status, res.removal_type = "skipped", "unknown"
+    return res
+
+
+def _find_add(page: Page, t: Task) -> int | str:
+    """The index of the adding revision, or a status."""
+    e = last_at_or_before(page.revs, t.add_end)
+    if e < 0:
+        return "no_revisions"
+
+    def pres(i: int) -> bool | None:
+        return page.present(i, t.url)
+
+    s = min(first_at_or_after(page.revs, t.add_start), e)
+    try:
+        a = page.search(s, e, pres, must=e)
+        page.ensure([e])
+        ok = pres(e)
+        if ok is None:
+            return "hidden_text"
+        if not ok:
+            return "not_in_source"
+        if a == s and s > 0 and page.revs[a].parentid != 0:
+            a = page.search(0, e, pres)  # already there: look at the older revisions listed
+        if a == 0 and page.revs[0].parentid != 0 and page.start > EARLIEST:
+            # Still there at the oldest listed revision: list back to EARLIEST (a draft moved
+            # to the articles keeps its page id and history).
+            before = len(page.revs)
+            page.extend_back(EARLIEST)
+            shift = len(page.revs) - before
+            if shift:
+                a = page.search(0, e + shift, pres)
+    except Hidden:
+        return "hidden_text"
+    if a == 0 and page.revs[0].parentid != 0:
+        return "added_before_earliest"
+    return a

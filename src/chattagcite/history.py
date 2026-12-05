@@ -15,6 +15,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from chattagcite import patterns
 
@@ -104,7 +105,11 @@ def needles(url: str) -> list[str]:
     rest = m.group(1) if m else url
     if len(patterns.strip_tag(rest)) < 12:  # too short alone: use the URL without its scheme
         rest = re.sub(r"^(?:[a-z][a-z0-9+.-]*:)?//(?:www\.)?", "", url, flags=re.I)
-    return [rest, rest.replace("&", "&amp;")]
+    out = [rest, rest.replace("&", "&amp;")]
+    decoded = unquote(rest)
+    if decoded != rest:  # the page may hold the link percent-decoded
+        out += [decoded, decoded.replace("&", "&amp;")]
+    return out
 
 
 def has_link(text: str | None, url: str) -> bool | None:
@@ -154,6 +159,26 @@ def kary_search(
     return hi, rounds
 
 
+#: A redirect in any language: ``#`` and the magic word, then a link (``#REDIRECT [[X]]``,
+#: ``#ПЕРЕНАПРАВЛЕНИЕ [[X]]``, ``#WEITERLEITUNG [[X]]``...).
+_REDIRECT = re.compile(r"\A\s*#[^\s\[\]]+\s*:?\s*\[\[")
+_HEADING = re.compile(r"(?m)^==+[^=\n]+==+\s*$")
+
+
+def base_needle(url: str) -> str | None:
+    """The link's host and path without its query or fragment, or None when the path is too
+    short to stand for one source (a site's home page)."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    host = (parts.netloc or "").lower()
+    host = host[4:] if host.startswith("www.") else host
+    if len(parts.path.strip("/")) < 4:
+        return None
+    return host + parts.path
+
+
 def removal_type(
     before: str | None,
     after: str | None,
@@ -163,9 +188,10 @@ def removal_type(
 ) -> str:
     """The kind of removal, from the texts just before and after the removing revision.
 
-    tag_stripped     the same link without the tag is still there
     revert           the removing edit is tagged as a revert, or restores the text from
                      before the adding edit (same content hash)
+    tag_stripped     the link without the tag, or its address without the query, is in the
+                     page as often as before (the citation stayed, the tag went)
     article_redirected  the page became a redirect
     section_removed  a section heading went with the link
     citation_removed the link went, and nothing above applies
@@ -173,17 +199,24 @@ def removal_type(
     """
     if before is None or after is None:
         return "unknown"
-    stripped = patterns.strip_tag(url)
-    if stripped != url and has_link(after, stripped):
-        return "tag_stripped"
     if set(removing.tags) & REVERT_TAGS:
         return "revert"
     if adding_parent_sha1 and removing.sha1 == adding_parent_sha1:
         return "revert"
-    if after.lstrip().upper().startswith("#REDIRECT"):
+    stripped = patterns.strip_tag(url)
+    candidates = [needles(stripped)[0]] if stripped != url else []
+    base = base_needle(url)
+    if base:
+        candidates.append(base)
+    for needle in candidates:  # the source stayed as often as before: only the tag went
+        if _count(after, needle) >= _count(before, needle) > 0:
+            return "tag_stripped"
+    if _REDIRECT.match(after):
         return "article_redirected"
-    heads_before = len(re.findall(r"(?m)^==+[^=\n]+==+\s*$", before))
-    heads_after = len(re.findall(r"(?m)^==+[^=\n]+==+\s*$", after))
-    if heads_after < heads_before:
+    if len(_HEADING.findall(after)) < len(_HEADING.findall(before)):
         return "section_removed"
     return "citation_removed"
+
+
+def _count(text: str, needle: str) -> int:
+    return text.count(needle) + (text.count(unquote(needle)) if unquote(needle) != needle else 0)
