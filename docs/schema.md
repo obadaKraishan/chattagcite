@@ -41,7 +41,7 @@ entry per match, joined by `|`, in the order found.
 | `wiki` | text | the edition's database name, e.g. `fywiki` |
 | `page_id` | int | the page's id (stable across renames) |
 | `namespace` | int, null | the page's namespace now (0 = article), or, for a page that no longer exists, in the newest dump that lists it; null if none does |
-| `title` | text | the page's title now; empty when the page no longer exists |
+| `title` | text | the page's title now; for a page that no longer exists, the dump's title in namespace 0 and empty elsewhere |
 | `url` | text | the link, rebuilt from `el_to_domain_index` and `el_to_path` |
 | `host` | text | the link's host, lower case |
 | `tag` | text | the tag, or tags joined by `\|` |
