@@ -86,3 +86,13 @@ def test_labels_are_read_back_and_scored(tmp_path: Path) -> None:
     assert handcheck.kappa([("a", "a"), ("a", "b"), ("b", "b"), ("b", "b")]) == 0.5
     assert handcheck.kappa([]) is None
     assert handcheck.tag_text("chatgpt|copilot") == "utm_source=chatgpt.com; utm_source=copilot.com"
+
+
+def test_only_removals_that_can_be_opened_are_drawn() -> None:
+    base = {"wiki": "xxwiki", "host": "xx.wikipedia.org", "url": URL, "tag": "chatgpt"}
+    no_rev = Removal(page_id=1, rule_type="unknown", rev_id=None, title="T", **base)
+    deleted_no_title = Removal(page_id=2, rule_type="article_deleted", rev_id=None, **base)
+    ok = Removal(page_id=3, rule_type="unknown", rev_id=9, **base)
+    assert not handcheck.openable(no_rev) and not handcheck.openable(deleted_no_title)
+    chosen, _ = handcheck.draw([no_rev, deleted_no_title, ok], 5, seed=1)
+    assert chosen == [ok]

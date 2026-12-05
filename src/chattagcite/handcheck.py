@@ -104,11 +104,19 @@ def allocate(sizes: dict[str, int], n: int) -> dict[str, int]:
     return take
 
 
+def openable(r: Removal) -> bool:
+    """A deleted article opens on its deletion log entry (it needs a title); any other removal
+    opens on its removing edit's diff (it needs the revision)."""
+    if r.rule_type == "article_deleted":
+        return bool(r.title)
+    return r.rev_id is not None
+
+
 def draw(removals: Iterable[Removal], n: int, seed: int) -> tuple[list[Removal], dict[str, int]]:
     """A sample stratified by the rules' type, in shuffled order (the order shows no type)."""
     by_type: dict[str, list[Removal]] = {t: [] for t in RULE_TYPES}
     for r in sorted(removals, key=lambda r: (r.wiki, r.page_id, r.rev_id or 0, r.url)):
-        if r.rule_type in by_type and (r.rev_id is not None or r.title):
+        if r.rule_type in by_type and openable(r):
             by_type[r.rule_type].append(r)
     take = allocate({t: len(v) for t, v in by_type.items()}, n)
     rng = random.Random(seed)
