@@ -1,7 +1,7 @@
 """The blind hand check of the removal types: the workbook for a person, the key apart, and
 the agreement.
 
-    python scripts/s3_handcheck.py make [--n 100 --seed 20261205]
+    python scripts/s3_handcheck.py make [--n 100 --seed 20261206]
     python scripts/s3_handcheck.py score
 
 ``make`` draws removals whose rules' type is known, about equally from each type, with a fixed
@@ -131,7 +131,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("make")
     m.add_argument("--n", type=int, default=100)
-    m.add_argument("--seed", type=int, default=20261205)
+    m.add_argument("--seed", type=int, default=20261206)
     sub.add_parser("score")
     args = ap.parse_args()
     res = make(args.n, args.seed) if args.cmd == "make" else score()
