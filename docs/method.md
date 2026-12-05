@@ -122,9 +122,32 @@ the spread of chatbot search itself, and Edit Check's paste detection.
 Some editions mark these links. Russian Wikipedia's edit filter 187 ("ИИ-текст", "AI text")
 has tagged edits whose links carry `utm_source=chatgpt.com`, `openai`, `copilot.com` or
 `perplexity` since 9 April 2026, about 400 a month; no spam-list rule of Russian Wikipedia or
-Meta blocks the tags. German Wikipedia's filter 453 matches `source=openai`.
+Meta blocks the tags. The tagged links found there sit mostly on user and project pages; of the
+few in articles, 96% are gone by the next snapshot. German Wikipedia's filter 453 matches
+`source=openai`.
 
-## 8. Limits
+## 8. First numbers (the backfill of December 2026)
+
+- 3,594 files of 364 editions, 152.4 GB, 6.80 billion external-link rows read, 243,788 tagged
+  rows, every SHA-1 matching; ten snapshots, March to December 2026.
+- On 1 December 2026: 35,735 tagged links in 164 editions, of which 23,557 sit in 14,198
+  articles and 6,873 on user pages (counted, never listed); `utm_source=chatgpt.com` makes up
+  about 93% of the listed links.
+- Between consecutive snapshots, 2.8% of the tagged article links are gone, pooled over all
+  editions: 5.0% in English, 0.6% in Spanish, 33.6% in Hebrew, 96% in Russian (on a small base).
+- About half the tagged links that English filter revisions added to articles from June to
+  October 2026 never reach a monthly snapshot: they are removed within weeks. The snapshots
+  alone undercount additions.
+- English additions from the filter route fell to about 330 a month in April and May 2026,
+  after the guideline of 20 March, and rose to 1,061 in October and 1,381 in November; older
+  months lose more revisions to deletion (20 to 34% are no longer public, against 8 to 10% for
+  recent months), so the series is a lower bound that is lower for older months.
+- Dump and search agree closely: 13,371 articles with `utm_source=chatgpt.com` in the dump of 1
+  December against 13,309 search hits on 4 December. The differences are edits between the two,
+  tags in comments or `nowiki`, tags in source that is not rendered as a link, and links that
+  templates add (Persian Wikipedia: 262 articles in the dump, 23 in search).
+
+## 9. Limits
 
 - A tag is a trace of the interface a link passed through, not of who added it or how the text
   was written.
