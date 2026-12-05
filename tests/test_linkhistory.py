@@ -23,8 +23,10 @@ class FakeWiki:
         missing: bool = False,
         page_size: int = 3,
         content_page: int = 50,
+        times: list[str] | None = None,
     ) -> None:
         self.texts, self.tags, self.missing = texts, tags or {}, missing
+        self.times = times or [ts(i) for i in range(len(texts))]
         self.page_size, self.content_page = page_size, content_page
         self.calls: list[dict] = []
 
@@ -33,7 +35,7 @@ class FakeWiki:
         return {
             "revid": 1000 + i,
             "parentid": 999 + i if i else 0,
-            "timestamp": ts(i),
+            "timestamp": self.times[i],
             "size": len(text or "") + 1,
             "tags": list(self.tags.get(i, ())),
             "sha1": f"h{hash(text)}",
@@ -58,7 +60,7 @@ class FakeWiki:
                 data["continue"] = {"rvcontinue": str(skip + self.content_page)}
             return data
         lo, hi = params["rvstart"], params["rvend"]
-        idx = [i for i in range(len(self.texts)) if lo <= ts(i) <= hi]
+        idx = [i for i in range(len(self.texts)) if lo <= self.times[i] <= hi]
         skip = int(params.get("rvcontinue", 0))
         chunk = idx[skip : skip + self.page_size]
         data = {"query": {"pages": [{"revisions": [self.rev(i) for i in chunk]}]}}
@@ -224,3 +226,18 @@ def test_removal_type_rules_for_bases_and_redirects() -> None:
     assert history.has_link("x news.example.org/story/123?utm_source=chatgpt.com", URL)
     enc = "https://e.org/%C3%A9t%C3%A9/page?utm_source=chatgpt.com"
     assert history.has_link("see https://e.org/été/page?utm_source=chatgpt.com", enc)
+
+
+def test_adding_edit_first_in_the_window_with_an_older_parent() -> None:
+    # revisions 0-4 are from 2021, before EARLIEST; revision 5 (2025) adds the link
+    times = [f"2021-0{i + 1}-01T00:00:00Z" for i in range(5)] + [
+        f"2025-0{i + 1}-01T00:00:00Z" for i in range(5)
+    ]
+    wiki = FakeWiki(page_texts(10, add=5), times=times)
+    t = task(add_start=linkhistory.EARLIEST, add_end="2025-12-31T00:00:00Z")
+    [res] = linkhistory.run_page(wiki, "xx", 5, [t])
+    assert res.add_status == "found" and res.added_rev == 1005
+    # present in the parent too: older than EARLIEST
+    wiki = FakeWiki(page_texts(10, add=2), times=times)
+    [res] = linkhistory.run_page(wiki, "xx", 5, [t])
+    assert res.add_status == "added_before_earliest"

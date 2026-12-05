@@ -389,5 +389,15 @@ def _find_add(page: Page, t: Task) -> int | str:
     except Hidden:
         return "hidden_text"
     if a == 0 and page.revs[0].parentid != 0:
-        return "added_before_earliest"
+        # The oldest listed revision holds the link. Its parent is older than the window: when
+        # the page was not edited between EARLIEST and the adding edit, that edit is the first
+        # one listed, so the parent's text decides.
+        parent = page.revs[0].parentid
+        if parent not in page.texts:
+            page.texts.update(fetch_texts(page.client, page.host, [parent]))
+        before = history.has_link(page.texts.get(parent), t.url)
+        if before is None:
+            return "hidden_text"
+        if before:
+            return "added_before_earliest"
     return a

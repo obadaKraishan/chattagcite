@@ -183,8 +183,29 @@ def read_jsonl(path: Path) -> list[dict]:
         return [json.loads(line) for line in fh if line.strip()]
 
 
-def run(sample: int = 0, out: Path = RESULTS, max_pages: int = 0, seed: int = 20261205) -> None:
+def run(
+    sample: int = 0,
+    out: Path = RESULTS,
+    max_pages: int = 0,
+    seed: int = 20261205,
+    redo: tuple[str, ...] = (),
+) -> None:
     jobs = read_jsonl(PLAN)
+    if redo:  # pages whose latest results hold one of these statuses are worked on again
+        latest: dict[tuple[str, int], dict] = {}
+        for line in read_jsonl(out):
+            latest[(line["wiki"], line["page_id"])] = line
+        again = {
+            k
+            for k, line in latest.items()
+            if any(
+                r["add_status"] in redo or r["remove_status"] in redo
+                for r in line.get("results", [])
+            )
+            or ("error" in line and "error" in redo)
+        }
+        jobs = [j for j in jobs if (j["wiki"], j["page_id"]) in again]
+        print(f"redo: {len(jobs)} pages", flush=True)
     if sample:  # a dry run: pages drawn at random until ``sample`` links, each kind present
         rng = random.Random(seed)
         pool = [j for j in jobs if j["exists"]]
@@ -196,7 +217,7 @@ def run(sample: int = 0, out: Path = RESULTS, max_pages: int = 0, seed: int = 20
                 chosen.append(pick)
                 n += len(pick["tasks"])
         jobs = chosen
-    done = {(r["wiki"], r["page_id"]) for r in read_jsonl(out)}
+    done = set() if redo else {(r["wiki"], r["page_id"]) for r in read_jsonl(out)}
     client = Client(
         LOG,
         limits=Limits(max_calls=BUDGET, max_bytes=10**12, kinds=("action",)),
@@ -289,13 +310,19 @@ def main() -> int:
     r.add_argument("--sample", type=int, default=0)
     r.add_argument("--out", default=str(RESULTS))
     r.add_argument("--max-pages", type=int, default=0)
+    r.add_argument("--redo-status", nargs="*", default=[])
     s = sub.add_parser("status")
     s.add_argument("--file", default=str(RESULTS))
     args = ap.parse_args()
     if args.cmd == "plan":
         print(json.dumps(plan(), indent=1))
     elif args.cmd == "run":
-        run(sample=args.sample, out=Path(args.out), max_pages=args.max_pages)
+        run(
+            sample=args.sample,
+            out=Path(args.out),
+            max_pages=args.max_pages,
+            redo=tuple(args.redo_status),
+        )
     else:
         print(json.dumps(status(Path(args.file)), indent=1))
     return 0
