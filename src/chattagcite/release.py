@@ -1002,13 +1002,63 @@ def kaggle_metadata(facts: dict[str, Any], private: bool) -> dict[str, Any]:
         )
     return {
         "title": "ChatTagCite: chatbot-tagged links in Wikipedia",
+        "description": kaggle_description(facts),
         "id": f"{KAGGLE_OWNER}/chattagcite",
         "subtitle": "Wikipedia citations whose links carry a chatbot's tracking tag",
         "licenses": [{"name": "CC0-1.0"}],
         "isPrivate": private,
-        "keywords": ["wikipedia", "nlp", "social science", "internet"],
+        "keywords": ["internet", "tabular", "text", "social science"],
         "resources": resources,
     }
+
+
+def kaggle_description(f: dict[str, Any]) -> str:
+    """The Kaggle page's description: each paragraph and list item on one line (Kaggle shows a
+    single newline as a line break). The code repository is named only once it is public."""
+    rows = f.get("rows", {})
+    hidden = sum(sum(v.values()) for v in f.get("hidden", {}).values())
+    lines = [
+        "Wikipedia citations whose links carry a chatbot's tracking tag (utm_source=chatgpt.com, "
+        "utm_source=openai, utm_source=copilot.com and a few probes), in every Wikipedia edition "
+        f"the monthly dumps cover, from {f.get('first_snapshot')} to {f.get('last_snapshot')}: "
+        "when each link appeared, when and how it was removed, the site it points to, and how "
+        "many people read the article meanwhile.",
+        "",
+        f"**{TRACE}**",
+        "",
+        "## Start here",
+        f"- **00_start_here.csv** ({f.get('start_rows', 0):,} rows): one row per tagged link in "
+        "an article, with the article's address, the UTC days it was added and removed, how it "
+        "was removed, and the article's views while it was there. 00_start_here.xlsx holds the "
+        "same rows with a Read me sheet and a Fields sheet.",
+        "- **fields.csv** says what every column means; **codebook.csv** says what every code "
+        "means (removal types, tags, statuses, namespaces).",
+        "",
+        "## The tables",
+        f"- links.csv ({rows.get('links', 0):,} rows): one row per tagged link over its life.",
+        f"- link_snapshots.csv ({rows.get('link_snapshots', 0):,} rows): one row per tagged link "
+        "per monthly dump.",
+        f"- counts.csv ({rows.get('counts', 0):,} rows): tagged links by edition, dump, tag and "
+        "namespace (user and project pages are counted here only).",
+        f"- enwiki_filter_additions.csv ({rows.get('enwiki_filter_additions', 0):,} rows): English "
+        "links that edit filter 1346 saw added, including those removed before any monthly dump.",
+        "- regimes.csv and edition_rules.csv: how each chatbot tags its links, and the edit filters "
+        "that mark them.",
+        "",
+        "## Read with care",
+        "- No table holds a revision id or a time finer than a day.",
+        f"- Links on user and project pages, and links that point at them, are counted, never "
+        f"listed ({hidden:,} rows left out of the listing tables in this version).",
+        f"- A stripped tag (removal_type tag_stripped): {STRIPPED}",
+        "- No language model produced any value: every value is extracted by rule from "
+        "Wikimedia's public data.",
+        "",
+        f"The full data card, the method and the Parquet files are on Hugging Face: {HF_URL}",
+        "",
+        "License: CC0 1.0. Wikipedia and Wikimedia are trademarks of the Wikimedia Foundation; "
+        "ChatTagCite is independent of it.",
+    ]
+    return "\n".join(lines)
 
 
 def kaggle_check(folder: Path) -> list[str]:
