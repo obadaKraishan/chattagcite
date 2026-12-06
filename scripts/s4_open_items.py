@@ -210,6 +210,55 @@ def s1_lines(log: Path) -> dict:
     return out
 
 
+def user_names() -> dict:
+    """Every Wikipedia's user-namespace names (local, canonical, aliases and gender forms) from
+    its siteinfo, merged into the names cache; the cache before is kept in superseded/."""
+    import shutil
+
+    from chattagcite import wikis
+
+    cache = Path("data/interim/siteinfo/user_namespaces.json")
+    old = json.loads(cache.read_text(encoding="utf-8"))
+    aside = cache.parent / "superseded" / f"user_namespaces-{old.get('fetched', 'old')}.json"
+    aside.parent.mkdir(parents=True, exist_ok=True)
+    if not aside.exists():
+        shutil.copyfile(cache, aside)
+    c = Client(
+        LOG, limits=Limits(max_calls=600, kinds=("action",)), since=now_utc(), min_interval=1.0
+    )
+    names = dict(old["user_namespaces"])
+    eds = wikis.editions(c)
+    failed = 0
+    for ed in eds:
+        if ed.host in names and old.get("source", {}).get(ed.host) == "siteinfo":
+            continue
+        try:
+            data = c.action(ed.host, {"meta": "siteinfo", "siprop": "namespaces|namespacealiases"})
+        except Exception:  # a closed or moved wiki: its names stay unknown (fails closed)
+            failed += 1
+            continue
+        q = data["query"]
+        got: set[str] = set()
+        for ns in (q.get("namespaces") or {}).values():
+            if ns.get("id") in (2, 3):
+                got.update(x for x in (ns.get("name"), ns.get("canonical")) if x)
+        for al in q.get("namespacealiases") or []:
+            if al.get("id") in (2, 3) and al.get("alias"):
+                got.add(al["alias"])
+        names[ed.host] = sorted(got | set(names.get(ed.host, [])))
+    out = {
+        "fetched": now_utc()[:10],
+        "user_namespaces": dict(sorted(names.items())),
+        "source": {h: "siteinfo" for h in names},
+    }
+    cache.write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
+    res = {"editions": len(eds), "hosts_with_names": len(names), "failed": failed,
+           "calls": c.used()[0]}  # fmt: skip
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "user_names_fetch.json").write_text(json.dumps(res, indent=1))
+    return res
+
+
 def retype_missing() -> dict:
     """Removals whose type stayed as it was because the retype could not read their texts."""
     last: dict[str, dict] = {}
@@ -239,11 +288,14 @@ def main() -> int:
     q = sub.add_parser("s1-lines")
     q.add_argument("--log", type=Path, required=True)
     sub.add_parser("retype-missing")
+    sub.add_parser("user-names")
     args = ap.parse_args()
     if args.cmd == "scan":
         res = scan(args.extra)
     elif args.cmd == "s1-lines":
         res = s1_lines(args.log)
+    elif args.cmd == "user-names":
+        res = user_names()
     else:
         res = retype_missing()
     print(json.dumps(res, indent=1, ensure_ascii=False))
