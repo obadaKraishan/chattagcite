@@ -6,5 +6,5 @@ import chattagcite
 
 
 def test_version() -> None:
-    assert chattagcite.__version__ == "0.0.1"
+    assert chattagcite.__version__ == "0.1.0"
     assert version("chattagcite") == chattagcite.__version__
