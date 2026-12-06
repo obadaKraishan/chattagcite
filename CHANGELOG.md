@@ -14,6 +14,8 @@ All notable changes to ChatTagCite are listed here. The format follows
   dropped; only the answer is kept. Membership is the bot group when the groups were read, not
   at the time of the edit. The monthly job marks each month's new removals the same way, after
   the history, with the groups read again.
+- Each month's run keeps each cap's use against the cap (the month and its busiest night)
+  beside the pack, for its draft pull request, so a cap is raised before it binds.
 
 ### Changed (for 0.1.1)
 - The card, the method and the schema say what is read about removing edits: the summary (a
