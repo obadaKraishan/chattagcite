@@ -2,8 +2,16 @@
 history of new and gone article links, the new days of page views, the edition rules, the
 tables, the card's numbers and a release pack, built and checked locally.
 
+    python -m chattagcite.monthly delivered [--today YYYY-MM-DD]             # no request
     python -m chattagcite.monthly plan --index FILE [--today YYYY-MM-DD]     # no request
     python -m chattagcite.monthly run --index FILE --version X.Y.Z --since ISO [--dry-run]
+    python -m chattagcite.monthly record-delivery --version X.Y.Z --pr N [--today YYYY-MM-DD]
+
+**Once a month.** ``delivered`` answers first, before any check or request: when this month's
+run is already in a version on the Hub (published, or a draft pull request the job opened), it
+says so in one line and the job ends there. ``data/release/deliveries.jsonl`` is that record:
+one line per version, appended by the maintainer for a version published by hand and by the
+job (``record-delivery``) once its draft pull request is open and checked.
 
 **When.** The run is the 1st of the current month (UTC). The month's work starts once every
 edition of the last snapshot has its ``externallinks`` job of that run done, and English its
@@ -20,7 +28,15 @@ asked again (``linkhistory.page_needs_work``, ``pageviews.series_done``).
 **Caps** (proposed from the backfill and the history of December 2026): dumps 22 GB for the
 ``externallinks`` run (18.75 GB measured) and 8 GB for English ``change_tag`` (6.6 GB); Action
 API 25,000 calls (page lookups, the filter's compares, the history, the rules); Analytics 18,000
-calls (one per article, about 16,300). A step over its cap stops the run cleanly.
+calls (one per article, about 16,300). A step over its cap stops the run cleanly: it exits
+non-zero, so the next night goes on with it. ``CHATTAGCITE_DUMPS_GB``,
+``CHATTAGCITE_CHANGE_TAG_GB``, ``CHATTAGCITE_ACTION_CALLS`` and ``CHATTAGCITE_ANALYTICS_CALLS``
+set other caps (a rehearsal's lower ones); ``CHATTAGCITE_VIEWS_END`` (YYYYMMDD, a rehearsal)
+ends the views there instead of yesterday.
+
+**Stopping.** A SIGTERM (``launchctl kill``) stops the step that runs: the step closes what it
+holds (its stream's usage-log line is written), the stop is recorded in the state, and the next
+start goes on at that step.
 
 ``--dry-run`` sends no request: it prints the plan and the steps with their commands and caps.
 Exit codes: 0 done (or nothing to do), 1 not ready, 2 a step failed (the next night resumes).
@@ -29,14 +45,18 @@ Exit codes: 0 done (or nothing to do), 1 not ready, 2 a step failed (the next ni
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+from chattagcite.http import exit_cleanly_on_term
 
 PY = sys.executable
 TAG_ID_1346 = 713  # English filter 1346's edit tag (``change_tag_def``)
@@ -47,6 +67,31 @@ ANALYTICS_CALLS = 18_000
 LATE_DAY = 12
 STATE_DIR = Path("data/interim/monthly")
 EDITIONS = "data/interim/s1/editions.csv"
+DELIVERIES = Path("data/release/deliveries.jsonl")
+
+
+@dataclass(frozen=True)
+class Caps:
+    dumps_gb: float = DUMPS_GB
+    change_tag_gb: float = CHANGE_TAG_GB
+    action_calls: int = ACTION_CALLS
+    analytics_calls: int = ANALYTICS_CALLS
+
+
+def caps_from(environ: dict[str, str] | None = None) -> Caps:
+    """The month's caps: the defaults above, or the ``CHATTAGCITE_*`` values (a rehearsal)."""
+    env = os.environ if environ is None else environ
+
+    def get(name: str, default: float) -> float:
+        value = env.get(f"CHATTAGCITE_{name}", "")
+        return float(value) if value else default
+
+    return Caps(
+        dumps_gb=get("DUMPS_GB", DUMPS_GB),
+        change_tag_gb=get("CHANGE_TAG_GB", CHANGE_TAG_GB),
+        action_calls=int(get("ACTION_CALLS", ACTION_CALLS)),
+        analytics_calls=int(get("ANALYTICS_CALLS", ANALYTICS_CALLS)),
+    )
 
 
 @dataclass
@@ -92,17 +137,24 @@ class Step:
 
 
 def steps(
-    run: str, index: str, since: str, version: str, yesterday: str, doi: str = ""
+    run: str,
+    index: str,
+    since: str,
+    version: str,
+    yesterday: str,
+    doi: str = "",
+    caps: Caps | None = None,
 ) -> list[Step]:
     """The month's steps, in order, with their caps."""
+    c = caps or Caps()
     mdir = STATE_DIR / run
     plan = str(mdir / "backfill_plan.csv")
-    act = (("CHATTAGCITE_SINCE", since), ("CHATTAGCITE_BUDGET", str(ACTION_CALLS)))
-    ana = (("CHATTAGCITE_SINCE", since), ("CHATTAGCITE_BUDGET", str(ANALYTICS_CALLS)))
+    act = (("CHATTAGCITE_SINCE", since), ("CHATTAGCITE_BUDGET", str(c.action_calls)))
+    ana = (("CHATTAGCITE_SINCE", since), ("CHATTAGCITE_BUDGET", str(c.analytics_calls)))
     filt = (
         ("CHATTAGCITE_RUN", run),
         ("CHATTAGCITE_INDEX", index),
-        ("CHATTAGCITE_CHANGE_TAG_GB", f"{CHANGE_TAG_GB:g}"),
+        ("CHATTAGCITE_CHANGE_TAG_GB", f"{c.change_tag_gb:g}"),
     )
     m = (PY, "-m")
     s = (PY, "scripts/s2_filter1346.py")
@@ -142,9 +194,9 @@ def steps(
                 "--workers",
                 "2",
                 "--max-gb",
-                str(DUMPS_GB),
+                str(c.dumps_gb),
             ),
-            f"{DUMPS_GB:g} GB, two connections",
+            f"{c.dumps_gb:g} GB, two connections",
         ),
         Step(
             "page lookups",
@@ -160,34 +212,35 @@ def steps(
                 "--since",
                 since,
                 "--max-action-calls",
-                str(ACTION_CALLS),
+                str(c.action_calls),
             ),
             "the month's Action calls",
         ),
-        Step("filter defs", (*s, "defs"), "one small file", filt),
+        Step("filter defs", (*s, "defs", "--since", since), "one small file", filt),
         Step("filter log", (*s, "gap", "--since", since), "the month's Action calls", filt),
         Step(
             "filter change_tag",
             (*s, "stream", "--tag-id", str(TAG_ID_1346), "--since", since),
-            f"{CHANGE_TAG_GB:g} GB",
+            f"{c.change_tag_gb:g} GB",
             filt,
         ),
         Step(
             "filter compare",
-            (*s, "compare", "--since", since, "--max-action-calls", str(ACTION_CALLS)),
+            (*s, "compare", "--since", since, "--max-action-calls", str(c.action_calls)),
             "the month's Action calls",
             filt,
         ),
         Step("tables (snapshot)", tables, "no request"),
         Step("history plan", (*h, "plan"), "no request"),
-        Step("history", (*h, "run"), f"{ACTION_CALLS:,} Action calls in all", act),
+        Step("history", (*h, "run"), f"{c.action_calls:,} Action calls in all", act),
         Step("tables (history)", tables, "no request"),
         Step("views plan", (*v, "plan", "--end", yesterday), "no request"),
-        Step("views", (*v, "run"), f"{ANALYTICS_CALLS:,} Analytics calls", ana),
+        Step("views", (*v, "run"), f"{c.analytics_calls:,} Analytics calls", ana),
         Step(
             "edition rules",
             (PY, "scripts/s3_edition_rules.py", "--top", "20"),
             "the month's Action calls",
+            act,
         ),
         Step("tables (final)", tables, "no request"),
         Step(
@@ -241,13 +294,26 @@ def run_steps(
 
     def default(step: Step) -> int:
         env = {**os.environ, **dict(step.env)}
-        return subprocess.run(step.argv, env=env, stdout=log, stderr=log).returncode
+        proc = subprocess.Popen(step.argv, env=env, stdout=log, stderr=log)
+        try:
+            return proc.wait()
+        except SystemExit:  # a SIGTERM: the step stops too (it closes what it holds) first
+            with contextlib.suppress(ProcessLookupError):
+                proc.send_signal(signal.SIGTERM)
+            proc.wait()
+            raise
 
     runner = runner or default
     for step in todo:
         if step.name in state["done"]:
             continue
-        code = runner(step)
+        try:
+            code = runner(step)
+        except SystemExit:
+            stop = {"step": step.name, "code": 143, "at": _now(), "why": "stopped by a signal"}
+            state.setdefault("stops", []).append(stop)
+            save_state(state)
+            raise
         if code != 0:
             state.setdefault("stops", []).append({"step": step.name, "code": code, "at": _now()})
             save_state(state)
@@ -255,6 +321,34 @@ def run_steps(
         state["done"].append(step.name)
         save_state(state)
     return 0, ""
+
+
+def delivered(run: str, path: Path | None = None) -> dict[str, Any] | None:
+    """The record of the version that holds ``run``, if one was published or delivered."""
+    from chattagcite.backfill import read_manifest
+
+    found = None
+    for e in read_manifest(path or DELIVERIES):
+        if e.get("run") == run:
+            found = e
+    return found
+
+
+def record_delivery(
+    version: str, run: str, pr: int, path: Path | None = None, at: str = ""
+) -> dict[str, Any]:
+    """Append the record of a draft pull request the job opened (and checked) for ``run``."""
+    from chattagcite.backfill import append_manifest
+
+    entry = {
+        "version": version,
+        "run": run,
+        "state": "draft pull request",
+        "pr": pr,
+        "recorded": at or _now(),
+    }
+    append_manifest(path or DELIVERIES, entry)
+    return entry
 
 
 INDEX_URL = "https://dumps.wikimedia.org/index.json"
@@ -297,6 +391,13 @@ def last_editions() -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("delivered", help="whether this month's run is already on the Hub")
+    d.add_argument("--today", default="")
+    d.add_argument("--dry-run", action="store_true")
+    rd = sub.add_parser("record-delivery", help="record the draft pull request of this run")
+    rd.add_argument("--today", default="")
+    rd.add_argument("--version", required=True)
+    rd.add_argument("--pr", type=int, required=True)
     p = sub.add_parser("plan")
     p.add_argument("--index", required=True)
     p.add_argument("--today", default="")
@@ -310,9 +411,23 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("fetch-index", help="the dumps' index.json, through the project's client")
     f.add_argument("--out", required=True)
     args = ap.parse_args(argv)
+    exit_cleanly_on_term()
     if args.cmd == "fetch-index":
         return fetch_index(Path(args.out))
     today = date.fromisoformat(args.today) if args.today else datetime.now(timezone.utc).date()
+    if args.cmd == "delivered":
+        e = delivered(run_of(today))
+        if e is None:
+            return 1
+        how = e.get("state", "delivered")
+        if e.get("pr"):
+            how += f" #{e['pr']}"
+        nothing = "nothing would run" if args.dry_run else "nothing to do"
+        print(f"the run {run_of(today)} is already in {e.get('version')} ({how}): {nothing}")
+        return 0
+    if args.cmd == "record-delivery":
+        print(json.dumps(record_delivery(args.version, run_of(today), args.pr)))
+        return 0
     index = json.loads(Path(args.index).read_text(encoding="utf-8"))
     rd = readiness(index, last_editions(), today)
     out = asdict(rd)
@@ -321,7 +436,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "plan":
         return 0 if rd.ready else 1
     yesterday = (today - timedelta(days=1)).isoformat().replace("-", "")
-    todo = steps(rd.run, args.index, args.since, args.version, yesterday, args.doi)
+    end = os.environ.get("CHATTAGCITE_VIEWS_END") or yesterday
+    todo = steps(rd.run, args.index, args.since, args.version, end, args.doi, caps_from())
     state = load_state(rd.run)
     if args.dry_run:
         for st in todo:
