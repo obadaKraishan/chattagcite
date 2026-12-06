@@ -29,6 +29,8 @@ All notable changes to ChatTagCite are listed here. The format follows
   (`python -m chattagcite.monthly delivered`, from `data/release/deliveries.jsonl`): December's
   run is in 0.1.0, so its starts on 7 to 12 December 2026 send no request. The job records the
   draft pull request it opens (`record-delivery`), so the nights after it end at once too.
+- The month's caps, with a 20% margin over January's expected load: dumps 25 GB (was 22),
+  English `change_tag` 9 GB (was 8), Analytics 24,000 calls (was 18,000), Action 25,000.
 - The month's caps can be set from the environment (`CHATTAGCITE_DUMPS_GB`,
   `CHATTAGCITE_CHANGE_TAG_GB`, `CHATTAGCITE_ACTION_CALLS`, `CHATTAGCITE_ANALYTICS_CALLS`), and a
   rehearsal can end the views on a given day (`CHATTAGCITE_VIEWS_END`) and read only the first
