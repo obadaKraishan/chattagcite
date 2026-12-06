@@ -303,6 +303,35 @@ query strings can hold page ids of user pages; the repository keeps a daily summ
   tags in comments or `nowiki`, tags in source that is not rendered as a link, and links that
   templates add (Persian Wikipedia: 262 articles in the dump, 23 in search).
 
+## 8b. The history, the removals and the readers (December 2026)
+
+- **Dated.** 26,289 of the 27,524 tagged article links have an adding revision: 10,777 added
+  after their edition's first snapshot and 15,512 that survived to it. 650 are not in their
+  page's text (templates, or the text writes them differently), 143 meet a hidden text and 433
+  sit on pages that no longer exist. In English, 11,326 adding revisions came from the filter
+  route, checked to hold the link. The earliest adding dates by tag: `perplexity` 15 July 2024,
+  `chatgpt` 1 November 2024 (the day after ChatGPT search launched), `openai` 8 December 2025,
+  `copilot` 12 December 2025, `gemini` 11 September 2026; no adding date is before its tag.
+- **Removed.** Of the 3,967 gone article links, 3,352 have a removing revision and 422 sit on
+  deleted articles. By type (every edition): tag stripped 1,859, citation removed 568, section
+  removed 555, deleted article 422, revert 329, redirect 41, unknown 193. Hebrew (206 of 263),
+  Ukrainian (176 of 207) and Indonesian (172 of 193) mostly strip the tag; English is mixed
+  (421 stripped, 361 citations and 234 sections removed, 218 reverts, of 1,434).
+- **The links no snapshot holds.** Of the 7,164 English filter-route article links that no
+  snapshot holds, 7,056 have a removing revision: 2,852 reverts, 2,309 stripped tags, 979
+  citations and 739 sections removed, 177 redirects. Half are gone within 0.3 days of being
+  added (7 hours), three quarters within 11 days. Links that reach a snapshot live longer by
+  selection: a median of 123 days from adding to removal.
+- **The filter route's reach.** Of 3,592 English article links that the history dated in the
+  filter's tagging era (from 20 July 2025) and that reached a snapshot, 3,020 (84%) were added
+  by a revision the filter route saw; 72 to 79% in 2025 and 92 to 99% from July 2026.
+- **The hand check.** Blind, 100 removals: 94 agree, kappa 0.928 (91 of the 94 rows marked
+  sure, kappa 0.962); without the two rows whose rules' types had been shown, 92 of 98, kappa
+  0.926. The rules were then refined on these rows (§7a); in-sample on the same rows, 96 of 100,
+  kappa 0.952. A fresh blind check is the next estimate.
+- **Readers.** 26,235 article links have their readers while present: 474 million views in all,
+  a median of 851 per link (803 for links still present, 1,166 for gone ones).
+
 ## 9. Limits
 
 - A tag is a trace of the interface a link passed through, not of who added it or how the text
