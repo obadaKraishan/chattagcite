@@ -227,7 +227,8 @@ edition's own undo or rollback summary, taken from its interface messages (`undo
 in order, as the undo or rollback button writes it ("Undid revision ... by ..."), so a single
 common word of a message is not enough. A removal whose summary says so is a `revert`.
 
-**The hand check is blind.** A person labels about 100 removals, drawn by the rules' type from
+**The hand check is blind.** The author, as the one coder, labels about 100 removals, drawn by
+the rules' type from
 a fixed seed, in a workbook whose rows are shuffled and show no rules' type: each row gives the
 edition, the link to open (the removing edit's diff, or a deleted article's deletion log entry),
 the tag and the site the tagged link pointed to. The choices are the seven types above in the
@@ -333,14 +334,15 @@ query strings can hold page ids of user pages; the repository keeps a daily summ
   October 2026 never reach a monthly snapshot: they are removed within weeks. The snapshots
   alone undercount additions.
 - English additions from the filter route, articles and other pages apart. **Articles** fell
-  after the guideline of 20 March 2026: a mean of 619 links a month from March 2025 to February
+  after English Wikipedia's guideline on [writing articles with large language models](https://en.wikipedia.org/wiki/Wikipedia:Writing_articles_with_large_language_models)
+  changed on 20 March 2026: a mean of 619 links a month from March 2025 to February
   2026 and 460 from April to November 2026 as counted, or 830 and 516 scaled for the filter
   revisions no longer public. **Other pages** (drafts, talk pages, templates; user pages are
   counted, never listed) rose from a mean of 21 a month before the guideline to 537 in October
   and 671 in November 2026 (by namespace in the data card). A mean over all namespaces
   mixes the two and is not given. Older months lose more revisions to deletion (20 to 34% are
   no longer public, against 8 to 10% for recent months), so the counted series is a lower bound
-  that is lower for older months.
+  that is lower for older months. This describes the series; it is not an estimate of the guideline's effect: the filter only logged, without tagging, until 19 July 2025 and missed more additions in 2025, and deletions and the chatbots' own tagging changed over the same months.
 - Dump and search agree closely: 13,371 articles with `utm_source=chatgpt.com` in the dump of 1
   December against 13,309 search hits on 4 December. The differences are edits between the two,
   tags in comments or `nowiki`, tags in source that is not rendered as a link, and links that
@@ -386,7 +388,7 @@ query strings can hold page ids of user pages; the repository keeps a daily summ
   English filter route's links that no snapshot holds. 34 of 40 agree, kappa 0.793 (31 of 35
   rows marked sure, kappa 0.845); 22 of 25 among snapshot links and 12 of 15 among the filter
   route's. The other types agree 10 of 10. Every disagreement involves the paragraph and
-  citation rules: 3 between the two, and 3 where the person saw a stripped tag; with the two
+  citation rules: 3 between the two, and 3 where the author saw a stripped tag; with the two
   merged, 37 of 40 agree. Weighted by the population's types and pools the agreement is 94.5%,
   a rough figure since the heaviest cells rest on one labelled row each.
 - **Bot approvals.** Of the bot approvals in the project pages of the 20 editions with the most
@@ -406,7 +408,8 @@ query strings can hold page ids of user pages; the repository keeps a daily summ
 - The history assumes a link, once added, stays until it is removed; a link added, removed and
   added again is dated by one of its additions. Links a template adds are not in the page's
   text and are not dated.
-- Removal types are rules on two texts; the hand check gives their agreement with a person.
+- Removal types are rules on two texts; the hand check gives their agreement with the author,
+  the one coder.
 - Links without a tag that also came from a chatbot are invisible to this method; links whose
   tag was stripped before saving are too.
 - The snapshots miss links added and removed between two dumps.

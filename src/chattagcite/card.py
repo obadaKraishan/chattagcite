@@ -82,7 +82,12 @@ def bot_pages() -> dict[str, Any] | None:
         bot, _, task = last.rpartition(" ")
         if not task.isdigit():
             bot, task = last, "1"
-        named.append({"wiki": k["wiki"], "title": k["title"], "bot": bot, "task": task})
+        chk = next((c for c in d.get("checked", []) if c["title"] == k["title"]), None)
+        if chk is None or not chk.get("approved"):
+            continue  # a request not read, or not approved, is not an approval
+        named.append(
+            {"wiki": k["wiki"], "title": k["title"], "bot": bot, "task": task, "does": chk["does"]}
+        )
     return {"editions": d["editions"], "approvals_naming_a_bot": named}
 
 
@@ -293,7 +298,8 @@ def fresh_text(f: dict[str, Any]) -> str:
     o_agr = sum(a["by_rule_type"][t]["agree"] for t in others)
     return (
         f"**The fresh blind check (out-of-sample).** {a['labelled']} other removals, drawn with "
-        f"a new seed after the rules were frozen and labelled blind (15 `section_removed`, "
+        f"a new seed after the rules were frozen and labelled blind by the author, as the one "
+        f"coder (15 `section_removed`, "
         f"15 `citation_removed` and 10 of the other types; "
         f"{pools['filter_route']['all']['labelled']} from the English filter route's links that "
         f"no snapshot holds): **{a['agree']} of {a['labelled']} agree, kappa {a['kappa']}** "
@@ -303,10 +309,10 @@ def fresh_text(f: dict[str, Any]) -> str:
         f"{pools['filter_route']['all']['labelled']} among the filter route's. The other types "
         f"agreed {o_agr} of {o_lab}; {'every' if involve == sum(off.values()) else 'most'} "
         f"disagreement involved `section_removed` or `citation_removed` ({both} between the two, "
-        f"the rest where the person saw a stripped tag), and with the two merged "
+        f"the rest where the author saw a stripped tag), and with the two merged "
         f"{a['agree'] + both} of {a['labelled']} agree. Weighted by the population's types and "
-        f"pools, {100 * w['share']:.1f}% of the typed removals would be typed as a person would "
-        f"type them; the heaviest cells (reverts and stripped tags of the filter route) rest on "
+        f"pools, {100 * w['share']:.1f}% of the typed removals would be typed as the author "
+        f"typed them; the heaviest cells (reverts and stripped tags of the filter route) rest on "
         f"one labelled row each, so this weighted figure is rough. The sample was drawn mostly "
         f"from the two types where the first check disagreed, so its plain share is lower by "
         f"design."
@@ -328,8 +334,9 @@ def bot_text(f: dict[str, Any]) -> str:
         f"Of the bot approvals in the project pages of the {b['editions']} editions with the "
         f"most tagged links, {'one mentions' if len(named) == 1 else f'{len(named)} mention'} "
         f"tracking parameters: {t['bot']}'s task {t['task']} on {LANG.get(t['wiki'], t['wiki'])} "
-        f"Wikipedia ({t['title']}). The search cannot tell which removals that bot made: a "
-        "stripped tag may come from an editor, a tool or a bot."
+        f"Wikipedia ({t['title']}), which {t['does']}, chatbots' tags among them. The search "
+        "cannot tell which removals that bot made: a stripped tag may come from an editor, a "
+        "tool or a bot."
     )
 
 
@@ -544,7 +551,7 @@ only, in memory, for a yes or no on reverts.
 
 ## How good the removal types are
 
-A person labelled removals blind, in a workbook whose rows were shuffled and showed no rule's
+The author, as the one coder, labelled removals blind, in a workbook whose rows were shuffled and showed no rule's
 type: **{hc["all"]["agree"]} of {hc["all"]["labelled"]} agree with the rules, Cohen's kappa
 {hc["all"]["kappa"]}** ({hc["sure"]["agree"]} of {hc["sure"]["labelled"]} rows marked sure,
 kappa {hc["sure"]["kappa"]}). Without the two rows whose rules' types had been shown before
@@ -579,11 +586,11 @@ It is a lower bound twice over:
   correction, not a ceiling.
 
 Articles and other pages apart (other pages counted by namespace; user pages counted, never
-listed): article links fell after the guideline of 20 March 2026, from a mean of
+listed): article links fell after English Wikipedia's guideline on [writing articles with large language models](https://en.wikipedia.org/wiki/Wikipedia:Writing_articles_with_large_language_models) changed on 20 March 2026, from a mean of
 {_r(ser.get("articles_counted_mean", [0, 0])[0])} a month (March 2025 to February 2026) to
 {_r(ser.get("articles_counted_mean", [0, 0])[1])} (April to November 2026) as counted, or
 {_r(ser.get("articles_scaled_mean", [0, 0])[0])} and {_r(ser.get("articles_scaled_mean", [0, 0])[1])} scaled; other pages rose to {_n((ser.get("other_pages_2026_10_and_11") or [0, 0])[0])} in October
-and {_n((ser.get("other_pages_2026_10_and_11") or [0, 0])[1])} in November 2026.
+and {_n((ser.get("other_pages_2026_10_and_11") or [0, 0])[1])} in November 2026. This describes the series; it is not an estimate of the guideline's effect: the filter only logged, without tagging, until 19 July 2025 and missed more additions in 2025, and deletions and the chatbots' own tagging changed over the same months.
 
 {ns_table}
 
