@@ -213,6 +213,8 @@ taken, in this order:
    the line is little more than the citation (a list item), the lines next to it decide;
 6. `citation_removed`: the link went while the text around it stays.
 
+**What a stripped tag means.** The link stayed in the article, and only the chatbot's tag was removed from its address. Editors, tools and bots remove tracking parameters as routine cleanup, and some editions' edit filters flag them, so a stripped tag says nothing by itself about whether anyone checked the source. The citation stays, but its trace is gone: later snapshots no longer count it.
+
 **One narrow exception for summaries.** Edit summaries are otherwise never requested. For a
 removing revision only, and only when its type would come from the texts (rules 4 to 6), its
 summary is requested together with its edit tags (`rvprop=ids|tags|comment`, never a user
@@ -246,11 +248,21 @@ earliest day any of its tagged links is known to be present to the last full day
 call. `views_while_present` adds the days from the link's adding day up to its removal day, or
 through the last full day for a link still present. It stays empty when an end is not dated.
 
-- Wikimedia reclassified traffic with a new bot detection (KAPOW), applied to the public daily
-  data from 20 June 2026 (deployed 26 October 2026, backfilled to 20 June, finished 23 November
-  2026): days before 20 June count more traffic as human than days after, so views across that
-  day are not comparable ([KAPOW on wikitech](https://wikitech.wikimedia.org/wiki/KAPOW_(bot_detection_system)),
-  [T442233](https://phabricator.wikimedia.org/T442233)).
+- These are views of the article while the tagged link was in it, not views or clicks of the
+  link. For a stripped tag, the citation stays after the end date: the views stop where its
+  trace stops, not where the source left the article.
+- Wikimedia changed how it tells people from automated traffic three times inside the window,
+  so views across these days are not comparable:
+  - **15 March 2025** (mid-March; no exact day is published): improvements to bot detection
+    reclassified traffic counted as human before as automated
+    ([Diff, 19 November 2026](https://diff.wikimedia.org/2026/11/19/the-new-era-of-wikimedia-traffic-thinking-beyond-pageviews/));
+  - **20 June 2026**: the first day of the re-processing of past days with KAPOW, the new bot
+    detection: the public daily data from this day on use the new classification;
+  - **26 October 2026**: KAPOW was deployed (backfilled to 20 June, finished 23 November 2026)
+    ([KAPOW on wikitech](https://wikitech.wikimedia.org/wiki/KAPOW_(bot_detection_system)),
+    [T442233](https://phabricator.wikimedia.org/T442233)).
+
+  Days before 20 June 2026 count more traffic as human than days after.
 - Views are counted by title: an article renamed while its link was present has its earlier
   views under the old title, which redirects; they are not added.
 - An article with several tagged links counts once per link.
@@ -294,10 +306,15 @@ query strings can hold page ids of user pages; the repository keeps a daily summ
 - About half the tagged links that English filter revisions added to articles from June to
   October 2026 never reach a monthly snapshot: they are removed within weeks. The snapshots
   alone undercount additions.
-- English additions from the filter route fell to about 330 a month in April and May 2026,
-  after the guideline of 20 March, and rose to 1,061 in October and 1,381 in November; older
-  months lose more revisions to deletion (20 to 34% are no longer public, against 8 to 10% for
-  recent months), so the series is a lower bound that is lower for older months.
+- English additions from the filter route, articles and other pages apart. **Articles** fell
+  after the guideline of 20 March 2026: a mean of 619 links a month from March 2025 to February
+  2026 and 460 from April to November 2026 as counted, or 830 and 516 scaled for the filter
+  revisions no longer public. **Other pages** (drafts, talk pages, templates; user pages are
+  counted, never listed) rose from a mean of 21 a month before the guideline to 537 in October
+  and 671 in November 2026 (by namespace in the data card). A mean over all namespaces
+  mixes the two and is not given. Older months lose more revisions to deletion (20 to 34% are
+  no longer public, against 8 to 10% for recent months), so the counted series is a lower bound
+  that is lower for older months.
 - Dump and search agree closely: 13,371 articles with `utm_source=chatgpt.com` in the dump of 1
   December against 13,309 search hits on 4 December. The differences are edits between the two,
   tags in comments or `nowiki`, tags in source that is not rendered as a link, and links that
@@ -317,18 +334,27 @@ query strings can hold page ids of user pages; the repository keeps a daily summ
   removed 555, deleted article 422, revert 329, redirect 41, unknown 193. Hebrew (206 of 263),
   Ukrainian (176 of 207) and Indonesian (172 of 193) mostly strip the tag; English is mixed
   (421 stripped, 361 citations and 234 sections removed, 218 reverts, of 1,434).
-- **The links no snapshot holds.** Of the 7,164 English filter-route article links that no
-  snapshot holds, 7,056 have a removing revision: 2,852 reverts, 2,309 stripped tags, 979
-  citations and 739 sections removed, 177 redirects. Half are gone within 0.3 days of being
-  added (7 hours), three quarters within 11 days. Links that reach a snapshot live longer by
-  selection: a median of 123 days from adding to removal.
+- **The links no snapshot holds.** 7,164 English article links that the filter route saw
+  added never reached a monthly snapshot (16 more, added after the last dump, wait for the next
+  one). 7,056 of them have a removing revision: 2,852 reverts, 2,309 stripped tags, 979
+  citations and 739 sections removed, 177 redirects. Of the links that never reached a
+  snapshot, half were gone within 7 hours of being added.
+- **Time to removal, English.** Over every article link the filter route saw added (11,524
+  followed, whether or not they reached a snapshot; links still present are censored at the
+  last day they were seen, Kaplan-Meier), 37% were removed within a day, 45% within a week and
+  53% within 30 days. Links that reach a snapshot live longer by selection: a median of 123 days
+  from adding to removal.
 - **The filter route's reach.** Of 3,592 English article links that the history dated in the
   filter's tagging era (from 20 July 2025) and that reached a snapshot, 3,020 (84%) were added
-  by a revision the filter route saw; 72 to 79% in 2025 and 92 to 99% from July 2026.
+  by a revision the filter route saw: 67 to 79% a month in the second half of 2025 (71%
+  pooled) and 84 to 99.5% from July 2026 (94% pooled).
 - **The hand check.** Blind, 100 removals: 94 agree, kappa 0.928 (91 of the 94 rows marked
   sure, kappa 0.962); without the two rows whose rules' types had been shown, 92 of 98, kappa
-  0.926. The rules were then refined on these rows (§7a); in-sample on the same rows, 96 of 100,
-  kappa 0.952. A fresh blind check is the next estimate.
+  0.926. Every disagreement involved `citation_removed` (four section/citation, one each with
+  revert and stripped tag); with `section_removed` and `citation_removed` merged, the blind
+  agreement is 98 of 100. The rules were then refined on these rows (§7a); in-sample on the same
+  rows, 96 of 100, kappa 0.952, an in-sample figure and not an estimate. A fresh blind check of
+  40 other removals, drawn after the rules were frozen, is the out-of-sample estimate.
 - **Readers.** 26,235 article links have their readers while present: 474 million views in all,
   a median of 851 per link (803 for links still present, 1,166 for gone ones).
 
