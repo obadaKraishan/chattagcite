@@ -252,29 +252,109 @@ def user_names() -> dict:
         "source": {h: "siteinfo" for h in names},
     }
     cache.write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
-    res = {"editions": len(eds), "hosts_with_names": len(names), "failed": failed,
-           "calls": c.used()[0]}  # fmt: skip
+    res = {
+        "editions": len(eds),
+        "hosts_with_names": len(names),
+        "failed": failed,
+        "calls": c.used()[0],
+    }
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "user_names_fetch.json").write_text(json.dumps(res, indent=1))
     return res
 
 
 def retype_missing() -> dict:
-    """Removals whose type stayed as it was because the retype could not read their texts."""
-    last: dict[str, dict] = {}
+    """Removals the retype left at their old type because a text could not be read.
+
+    The retype (rules v3) chose, on each page it rewrote, the found removals typed
+    ``section_removed`` or ``citation_removed``, and the reverts a summary decided; a removal
+    whose removing revision or its parent had no readable text kept its type. The pages' lines
+    just before the retype give that list again; the API gives, without any text (``ids|sha1``
+    only), whether each revision and its parent still exist with a visible checksum, which the
+    text needs. Counts only."""
+    from chattagcite.linkhistory import BLOCK_TYPES
+
+    lines: dict[tuple[str, int], list[dict]] = defaultdict(list)
     with HISTORY.open(encoding="utf-8") as fh:
-        for line in fh:
-            e = json.loads(line)
-            last[str(e.get("key") or e.get("page_key") or e.get("task") or len(last))] = e
-    c = Counter()
-    for e in last.values():
-        for lk in e.get("links", []) or []:
-            rt = lk.get("retype") or {}
-            if not rt:
+        for raw in fh:
+            d = json.loads(raw)
+            lines[(d["wiki"], d["page_id"])].append(d)
+    plan_hosts = {}
+    with Path("data/interim/history/plan.jsonl").open(encoding="utf-8") as fh:
+        for raw in fh:
+            jb = json.loads(raw)
+            plan_hosts[(jb["wiki"], jb["page_id"])] = jb["host"]
+    need: dict[str, set[int]] = defaultdict(set)
+    n_need = 0
+    by_rev: dict[tuple[str, int], int] = Counter()
+    for key, ls in lines.items():
+        idx = [i for i, d in enumerate(ls) if d.get("retyped") == "rules_v3"]
+        if not idx or idx[0] == 0:
+            continue
+        before = ls[idx[0] - 1]
+        for r in before.get("results", []):
+            if r.get("remove_status") != "found" or not r.get("removed_rev"):
                 continue
-            c["retyped_links"] += 1
-            c[f"retype_status:{rt.get('status', 'none')}"] += 1
-    out = dict(c)
+            t = r.get("removal_type")
+            if t in BLOCK_TYPES or (t == "revert" and r.get("summary_revert")):
+                host = plan_hosts[key]
+                need[host].add(int(r["removed_rev"]))
+                by_rev[(host, int(r["removed_rev"]))] += 1
+                n_need += 1
+    c = Client(
+        LOG, limits=Limits(max_calls=600, kinds=("action",)), since=now_utc(), min_interval=1.0
+    )
+
+    def probe(host: str, revids: list[int]) -> dict[int, tuple[int, bool]]:
+        """revid -> (parent id, readable): the revision exists and its checksum is visible."""
+        out: dict[int, tuple[int, bool]] = {}
+        for i in range(0, len(revids), 50):
+            params = {
+                "prop": "revisions",
+                "revids": "|".join(map(str, revids[i : i + 50])),
+                "rvprop": "ids|sha1",
+                "rvslots": "main",
+            }
+            data = c.action(host, params)
+            for page in data.get("query", {}).get("pages", []):
+                for rv in page.get("revisions", []):
+                    main = rv.get("slots", {}).get("main", {})
+                    out[rv["revid"]] = (rv.get("parentid", 0), not main.get("sha1hidden"))
+        return out
+
+    unreadable = 0
+    why: Counter = Counter()
+    by_wiki: Counter = Counter()
+    for host, revs in sorted(need.items()):
+        got = probe(host, sorted(revs))
+        parents = sorted({p for p, _ in got.values() if p})
+        pgot = probe(host, parents) if parents else {}
+        for rev in revs:
+            n = by_rev[(host, rev)]
+            if rev not in got:
+                why["removing revision gone (deleted page or revision)"] += n
+            elif not got[rev][1]:
+                why["removing revision's text hidden"] += n
+            elif not got[rev][0] or got[rev][0] not in pgot:
+                why["parent gone"] += n
+            elif not pgot[got[rev][0]][1]:
+                why["parent's text hidden"] += n
+            else:
+                continue
+            unreadable += n
+            by_wiki[host] += n
+    out = {
+        "retyped_pages": sum(
+            1 for ls in lines.values() if any(d.get("retyped") == "rules_v3" for d in ls)
+        ),
+        "removals_the_retype_read_again": n_need,
+        "kept_old_type_texts_unreadable_now": unreadable,
+        "why": dict(why),
+        "by_host": dict(by_wiki.most_common()),
+        "calls": c.used()[0],
+        "note": "read again on " + now_utc()[:10] + "; a text hidden or deleted since the "
+        "retype counts here too, so this is an upper bound for the retype's own count",
+    }
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "retype_missing.json").write_text(json.dumps(out, indent=1))
     return out
