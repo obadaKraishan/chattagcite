@@ -96,7 +96,9 @@ def bot_marks(links: list[dict[str, Any]], filt: list[dict[str, Any]]) -> dict[s
     return {
         "stripped": count([x for x in rows if x[1] == "tag_stripped"]),
         "other": count([x for x in rows if x[1] != "tag_stripped"]),
-        "own_stripped": count([x for x in rows if x[1] == "tag_stripped" and x[0] in OWN_LANGS]),
+        "own_stripped": {
+            w: count([x for x in rows if x[1] == "tag_stripped" and x[0] == w]) for w in OWN_LANGS
+        },
         "unknown": sum(m == "unknown" for _, _, m in rows),
         "not_marked": sum(m is None for _, _, m in rows),
         "lists_read": days[0] if len(days) == 1 else (f"{days[0]} to {days[-1]}" if days else ""),
@@ -409,7 +411,7 @@ def bot_text(f: dict[str, Any]) -> str:
 
 def bot_mark_text(f: dict[str, Any]) -> str:
     """The bot accounts' share of the dated removals (``removed_by_bot``), beside the stripped
-    tags."""
+    tags: overall, and in the editions where stripped tags are most of the removals."""
     b = f.get("bot_marks")
     if not b or not b.get("stripped", {}).get("known"):
         return ""
@@ -418,16 +420,24 @@ def bot_mark_text(f: dict[str, Any]) -> str:
     def pct(x: dict[str, Any]) -> str:
         return f"{_r(100 * x['yes'] / x['known'])}%" if x.get("known") else "-"
 
-    langs = ", ".join(LANG.get(w, w) for w in OWN_LANGS[:-1]) + f" and {LANG.get(OWN_LANGS[-1])}"
+    each = [
+        f"{pct(own[w])} in {LANG.get(w, w)} ({_n(own[w]['yes'])} of {_n(own[w]['known'])})"
+        for w in OWN_LANGS
+        if own.get(w, {}).get("known")
+    ]
+    langs = (", ".join(each[:-1]) + " and " + each[-1]) if len(each) > 1 else "".join(each)
+    unknown = (
+        "every removing edit's account could be read"
+        if not b["unknown"]
+        else f"{_n(b['unknown'])} removals are `unknown` (the account is hidden, or the edit "
+        "cannot be read)"
+    )
     return (
         f"Accounts in a bot group made {pct(st)} of the dated stripped-tag removals "
-        f"({_n(st['yes'])} of {_n(st['known'])} whose account could be read) and {pct(other)} of "
-        f"the other dated removals ({_n(other['yes'])} of {_n(other['known'])}); in {langs} "
-        f"Wikipedia, where stripped tags are most of the removals, {pct(own)} of the stripped "
-        f"tags ({_n(own['yes'])} of {_n(own['known'])}). The mark (`removed_by_bot`) is the "
-        f"account's bot group when the groups were read ({b['lists_read']}), not at the time of "
-        f"the edit; {_n(b['unknown'])} removals are `unknown` (the account is hidden, or the edit "
-        "cannot be read)."
+        f"({_n(st['yes'])} of {_n(st['known'])}) and {pct(other)} of the other dated removals "
+        f"({_n(other['yes'])} of {_n(other['known'])}); of the stripped tags, {langs}. The mark "
+        f"(`removed_by_bot`) is the account's bot group when the groups were read "
+        f"({b['lists_read']}), not at the time of the edit; {unknown}."
     )
 
 

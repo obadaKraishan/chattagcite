@@ -190,3 +190,26 @@ def test_the_monthly_job_marks_after_the_history() -> None:
     names = [s.name for s in monthly.steps("20270101", "i.json", "S", "0.1.2", "E")]
     assert names.index("bot marks") == names.index("history") + 1
     assert names.index("bot marks") < names.index("tables (history)")
+
+
+def test_the_card_gives_the_shares_and_says_what_is_read() -> None:
+    from chattagcite import card
+
+    marks = {
+        "stripped": {"yes": 9, "no": 1, "known": 10},
+        "other": {"yes": 1, "no": 19, "known": 20},
+        "own_stripped": {
+            "hewiki": {"yes": 4, "no": 0, "known": 4},
+            "idwiki": {"yes": 0, "no": 3, "known": 3},
+        },
+        "unknown": 0,
+        "not_marked": 0,
+        "lists_read": "2026-12-06",
+    }
+    text = card.bot_mark_text({"bot_marks": marks})
+    assert text.startswith("Accounts in a bot group made 90% of the dated stripped-tag removals")
+    assert "100% in Hebrew (4 of 4) and 0% in Indonesian (0 of 3)" in text
+    assert "not at the time of the edit; every removing edit's account could be read." in text
+    assert card.bot_mark_text({"bot_marks": None}) == ""
+    w = {"cells": {"a": {"population": 49, "labelled": 1}, "b": {"population": 51, "labelled": 9}}}
+    assert card.single_row_weight(w) == "about half of that weight rests on three labelled rows"
