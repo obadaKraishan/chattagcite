@@ -1,5 +1,7 @@
 # ChatTagCite
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24893999.svg)](https://doi.org/10.5281/zenodo.24893999)
+
 ChatTagCite is a monthly, multilingual ledger of Wikipedia citations whose links carry a
 chatbot's tracking tag: `utm_source=chatgpt.com` or `utm_source=openai` (ChatGPT),
 `utm_source=copilot.com` (Copilot) and a few probes. For each such link it records when it
@@ -68,3 +70,6 @@ uv run python -m chattagcite.release build --version X.Y.Z   # then: release che
 The code is licensed under the Apache License 2.0 (see [LICENSE](LICENSE) and
 [NOTICE](NOTICE)). The data are released under CC0 1.0; please cite them (see
 [CITATION.cff](CITATION.cff)).
+
+The code and documents of each release are archived on Zenodo:
+<https://doi.org/10.5281/zenodo.24893999> (all versions; 0.1.0 is <https://doi.org/10.5281/zenodo.24894000>).

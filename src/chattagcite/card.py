@@ -386,6 +386,12 @@ def card_text(f: dict[str, Any]) -> str:
         else "The code that builds it will be published under Apache-2.0."
     )
     doi = f" DOI: [{f['doi']}](https://doi.org/{f['doi']})." if f.get("doi") else ""
+    zenodo = (
+        " The code and documents that build the dataset (no data table) are archived on Zenodo: "
+        f"<https://doi.org/{release.ZENODO_CONCEPT_DOI}> (all versions)."
+        if f.get("repo_public")
+        else ""
+    )
     ns_rows = []
     for r in f["series"]:
         if r["month"] in ("2026-09", "2026-10", "2026-11"):
@@ -674,6 +680,6 @@ value comes from. Please cite the dataset as:
 > Kraishan, O. (2026). *ChatTagCite: Wikipedia citations whose links carry a chatbot's
 > tracking tag* (Version {f["version"]}) [Data set]. Hugging Face. {release.HF_URL}{doi}
 
-`CITATION.cff` holds the same. Wikipedia and Wikimedia are trademarks of the Wikimedia
-Foundation; ChatTagCite is independent of it.
+`CITATION.cff` holds the same.{zenodo} Wikipedia and Wikimedia are trademarks of the
+Wikimedia Foundation; ChatTagCite is independent of it.
 """
