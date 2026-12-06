@@ -379,8 +379,18 @@ query strings can hold page ids of user pages; the repository keeps a daily summ
   0.926. Every disagreement involved `citation_removed` (four section/citation, one each with
   revert and stripped tag); with `section_removed` and `citation_removed` merged, the blind
   agreement is 98 of 100. The rules were then refined on these rows (§7a); in-sample on the same
-  rows, 96 of 100, kappa 0.952, an in-sample figure and not an estimate. A fresh blind check of
-  40 other removals, drawn after the rules were frozen, is the out-of-sample estimate.
+  rows, 96 of 100, kappa 0.952, an in-sample figure and not an estimate.
+- **The fresh blind check (out-of-sample).** 40 other removals, drawn after the rules were
+  frozen (commit `352d190`) from fixed cells with a seed chosen before the draw: 15
+  `section_removed`, 15 `citation_removed` and 10 of the other types, 15 of them from the
+  English filter route's links that no snapshot holds. 34 of 40 agree, kappa 0.793 (31 of 35
+  rows marked sure, kappa 0.845); 22 of 25 among snapshot links and 12 of 15 among the filter
+  route's. The other types agree 10 of 10. Every disagreement involves the paragraph and
+  citation rules: 3 between the two, and 3 where the person saw a stripped tag; with the two
+  merged, 37 of 40 agree. Weighted by the population's types and pools the agreement is 94.5%,
+  a rough figure since the heaviest cells rest on one labelled row each.
+- **Bot approvals.** Of the bot approvals in the project pages of the 20 editions with the most
+  tagged links, one mentions tracking parameters: PrimeBOT's task 17 on English Wikipedia.
 - **Readers.** 26,235 article links have their readers while present: 474 million views in all,
   a median of 851 per link (803 for links still present, 1,166 for gone ones).
 

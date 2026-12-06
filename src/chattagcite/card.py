@@ -69,6 +69,23 @@ def _rows(name: str) -> list[dict[str, Any]]:
     return pq.read_table(TABLES_DIR / f"{name}.parquet").to_pylist()
 
 
+def bot_pages() -> dict[str, Any] | None:
+    """The bot-page search: approvals that name a bot and mention tracking parameters."""
+    d = _json(S4 / "bot_pages.json")
+    if not d:
+        return None
+    named = []
+    for k in d["bot_pages_kept"]:
+        if not k["names_bot"]:
+            continue
+        last = k["title"].rsplit("/", 1)[-1]
+        bot, _, task = last.rpartition(" ")
+        if not task.isdigit():
+            bot, task = last, "1"
+        named.append({"wiki": k["wiki"], "title": k["title"], "bot": bot, "task": task})
+    return {"editions": d["editions"], "approvals_naming_a_bot": named}
+
+
 def gather_facts() -> dict[str, Any]:
     links = _rows("links")
     art = [r for r in links if r["namespace"] == 0]
@@ -175,6 +192,7 @@ def gather_facts() -> dict[str, Any]:
             "meta_rules": rules.get("meta_global_blacklist", {}).get("rules"),
         },
         "stream": stream,
+        "bot_pages": bot_pages(),
         "rule_editions": sorted({r["wiki"] for r in _rows("edition_rules")}),
         "regimes": [
             {k: (str(v) if v is not None else None) for k, v in r.items()} for r in _rows("regimes")
@@ -266,15 +284,52 @@ def fresh_text(f: dict[str, Any]) -> str:
         )
     a, s, w = fr["all"], fr["sure"], fr["weighted"]
     pools = fr["by_pool"]
+    pair = {"section_removed", "citation_removed"}
+    off = {k: n for k, n in a["confusion"].items() if len(set(k.split(" -> "))) == 2}
+    both = sum(n for k, n in off.items() if set(k.split(" -> ")) == pair)
+    involve = sum(n for k, n in off.items() if pair & set(k.split(" -> ")))
+    others = [t for t in a["by_rule_type"] if t not in pair and a["by_rule_type"][t]["labelled"]]
+    o_lab = sum(a["by_rule_type"][t]["labelled"] for t in others)
+    o_agr = sum(a["by_rule_type"][t]["agree"] for t in others)
     return (
-        f"**The fresh blind check (out-of-sample):** 40 other removals, drawn with a new seed "
-        f"after the rules were frozen and labelled blind: **{a['agree']} of {a['labelled']} "
-        f"agree, kappa {a['kappa']}** ({s['agree']} of {s['labelled']} rows marked sure). By "
-        f"pool: {pools['snapshot']['all']['agree']} of {pools['snapshot']['all']['labelled']} "
-        f"among links a snapshot holds, {pools['filter_route']['all']['agree']} of "
-        f"{pools['filter_route']['all']['labelled']} among the English filter route's links "
-        f"that no snapshot holds. Weighted by the population's types and pools, about "
-        f"{100 * w['share']:.0f}% of the typed removals are typed as a person would."
+        f"**The fresh blind check (out-of-sample).** {a['labelled']} other removals, drawn with "
+        f"a new seed after the rules were frozen and labelled blind (15 `section_removed`, "
+        f"15 `citation_removed` and 10 of the other types; "
+        f"{pools['filter_route']['all']['labelled']} from the English filter route's links that "
+        f"no snapshot holds): **{a['agree']} of {a['labelled']} agree, kappa {a['kappa']}** "
+        f"({s['agree']} of {s['labelled']} rows marked sure, kappa {s['kappa']}). By pool: "
+        f"{pools['snapshot']['all']['agree']} of {pools['snapshot']['all']['labelled']} among "
+        f"links a snapshot holds, {pools['filter_route']['all']['agree']} of "
+        f"{pools['filter_route']['all']['labelled']} among the filter route's. The other types "
+        f"agreed {o_agr} of {o_lab}; {'every' if involve == sum(off.values()) else 'most'} "
+        f"disagreement involved `section_removed` or `citation_removed` ({both} between the two, "
+        f"the rest where the person saw a stripped tag), and with the two merged "
+        f"{a['agree'] + both} of {a['labelled']} agree. Weighted by the population's types and "
+        f"pools, {100 * w['share']:.1f}% of the typed removals would be typed as a person would "
+        f"type them; the heaviest cells (reverts and stripped tags of the filter route) rest on "
+        f"one labelled row each, so this weighted figure is rough. The sample was drawn mostly "
+        f"from the two types where the first check disagreed, so its plain share is lower by "
+        f"design."
+    )
+
+
+def bot_text(f: dict[str, Any]) -> str:
+    b = f.get("bot_pages")
+    if not b:
+        return ""
+    named = b["approvals_naming_a_bot"]
+    if not named:
+        return (
+            f"No bot approval in the project pages of the {b['editions']} editions with the "
+            "most tagged links mentions tracking parameters."
+        )
+    t = named[0]
+    return (
+        f"Of the bot approvals in the project pages of the {b['editions']} editions with the "
+        f"most tagged links, {'one mentions' if len(named) == 1 else f'{len(named)} mention'} "
+        f"tracking parameters: {t['bot']}'s task {t['task']} on {LANG.get(t['wiki'], t['wiki'])} "
+        f"Wikipedia ({t['title']}). The search cannot tell which removals that bot made: a "
+        "stripped tag may come from an editor, a tool or a bot."
     )
 
 
@@ -455,7 +510,7 @@ Gone article links by edition (editions with at least 30; shares beside counts):
 
 {removal_table(f)}
 
-A stripped tag is the commonest removal in most editions. {release.STRIPPED}
+A stripped tag is the commonest removal in most editions. {release.STRIPPED} {bot_text(f)}
 
 **Time to removal.** Links that reach a monthly snapshot live longer, by selection: a median of
 {f["time_to_removal"].get("snapshot_links_all", {}).get("median", "-")} days from adding to
