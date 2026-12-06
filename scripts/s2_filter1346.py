@@ -279,7 +279,8 @@ def main() -> int:
         gap_summary()
         return 0
     if args.cmd == "stream":
-        limits = Limits(max_calls=10, max_bytes=7 * GB, max_file_bytes=7 * GB, kinds=("dumps",))
+        cap = int(float(os.environ.get("CHATTAGCITE_CHANGE_TAG_GB", "7")) * GB)
+        limits = Limits(max_calls=10, max_bytes=cap, max_file_bytes=cap, kinds=("dumps",))
         client = Client(LOG, limits=limits, since=now_utc(), min_interval=interval)
         if args.tag_id is None:
             sys.exit("--tag-id is needed")

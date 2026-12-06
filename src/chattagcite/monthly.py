@@ -1,0 +1,340 @@
+"""The monthly update: the new dump's tagged links, English edit filter 1346's new month, the
+history of new and gone article links, the new days of page views, the edition rules, the
+tables, the card's numbers and a release pack, built and checked locally.
+
+    python -m chattagcite.monthly plan --index FILE [--today YYYY-MM-DD]     # no request
+    python -m chattagcite.monthly run --index FILE --version X.Y.Z --since ISO [--dry-run]
+
+**When.** The run is the 1st of the current month (UTC). The month's work starts once every
+edition of the last snapshot has its ``externallinks`` job of that run done, and English its
+``page`` and ``change_tag`` jobs, by the dumps' ``index.json`` (one file, fetched by the job
+script). Until then the job says "not ready"; from the 12th on it says so as a notice.
+
+**What.** The steps below run in order, each as its own process from the repository, with the
+month's caps; each step's end is written to ``data/interim/monthly/<run>/state.json``, so a run
+that stopped (a cap, the network, the computer asleep) goes on at that step the next night.
+Every request goes through the project's client (shared lock, pacing, the Monday window, the
+usage log); the dump downloads hold at most two connections. Pages already answered are not
+asked again (``linkhistory.page_needs_work``, ``pageviews.series_done``).
+
+**Caps** (proposed from the backfill and the history of December 2026): dumps 22 GB for the
+``externallinks`` run (18.75 GB measured) and 8 GB for English ``change_tag`` (6.6 GB); Action
+API 25,000 calls (page lookups, the filter's compares, the history, the rules); Analytics 18,000
+calls (one per article, about 16,300). A step over its cap stops the run cleanly.
+
+``--dry-run`` sends no request: it prints the plan and the steps with their commands and caps.
+Exit codes: 0 done (or nothing to do), 1 not ready, 2 a step failed (the next night resumes).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+PY = sys.executable
+TAG_ID_1346 = 713  # English filter 1346's edit tag (``change_tag_def``)
+DUMPS_GB = 22.0
+CHANGE_TAG_GB = 8.0
+ACTION_CALLS = 25_000
+ANALYTICS_CALLS = 18_000
+LATE_DAY = 12
+STATE_DIR = Path("data/interim/monthly")
+EDITIONS = "data/interim/s1/editions.csv"
+
+
+@dataclass
+class Readiness:
+    run: str
+    ready: bool
+    late: bool
+    editions: int
+    not_done: list[str] = field(default_factory=list)
+    english: dict[str, str] = field(default_factory=dict)
+
+
+def run_of(today: date) -> str:
+    return today.replace(day=1).strftime("%Y%m%d")
+
+
+def _job_done(wiki: dict[str, Any], job: str, run: str) -> bool:
+    j = (wiki.get("jobs") or {}).get(job) or {}
+    files = list((j.get("files") or {}).keys())
+    return j.get("status") == "done" and bool(files) and all(run in f for f in files)
+
+
+def readiness(index: dict[str, Any], editions: list[str], today: date) -> Readiness:
+    """Whether every edition's ``externallinks`` of this month's run is done, and English's
+    ``page`` and ``change_tag``."""
+    run = run_of(today)
+    wikis = index.get("wikis", {})
+    not_done = [w for w in editions if not _job_done(wikis.get(w, {}), "externallinkstable", run)]
+    en = wikis.get("enwiki", {})
+    english = {
+        j: "done" if _job_done(en, j, run) else "not done" for j in ("pagetable", "changetagstable")
+    }
+    ready = not not_done and all(v == "done" for v in english.values())
+    return Readiness(run, ready, today.day >= LATE_DAY, len(editions), sorted(not_done), english)
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str
+    argv: tuple[str, ...]
+    cap: str
+    env: tuple[tuple[str, str], ...] = ()
+
+
+def steps(
+    run: str, index: str, since: str, version: str, yesterday: str, doi: str = ""
+) -> list[Step]:
+    """The month's steps, in order, with their caps."""
+    mdir = STATE_DIR / run
+    plan = str(mdir / "backfill_plan.csv")
+    act = (("CHATTAGCITE_SINCE", since), ("CHATTAGCITE_BUDGET", str(ACTION_CALLS)))
+    ana = (("CHATTAGCITE_SINCE", since), ("CHATTAGCITE_BUDGET", str(ANALYTICS_CALLS)))
+    filt = (
+        ("CHATTAGCITE_RUN", run),
+        ("CHATTAGCITE_INDEX", index),
+        ("CHATTAGCITE_CHANGE_TAG_GB", f"{CHANGE_TAG_GB:g}"),
+    )
+    m = (PY, "-m")
+    s = (PY, "scripts/s2_filter1346.py")
+    h = (PY, "scripts/s3_history.py")
+    v = (PY, "scripts/s3_pageviews.py")
+    tables = (*m, "chattagcite.tables", "build")
+    return [
+        Step(
+            "snapshot plan",
+            (
+                *m,
+                "chattagcite.backfill",
+                "plan",
+                "--index",
+                index,
+                "--editions",
+                EDITIONS,
+                "--out",
+                plan,
+            ),
+            "one listing per edition",
+        ),
+        Step(
+            "snapshot",
+            (
+                *m,
+                "chattagcite.backfill",
+                "stream",
+                "--run",
+                run,
+                "--wikis",
+                "all",
+                "--plan",
+                plan,
+                "--out",
+                "data/raw/backfill",
+                "--workers",
+                "2",
+                "--max-gb",
+                str(DUMPS_GB),
+            ),
+            f"{DUMPS_GB:g} GB, two connections",
+        ),
+        Step(
+            "page lookups",
+            (
+                *m,
+                "chattagcite.pages",
+                "--raw",
+                "data/raw/backfill",
+                "--editions",
+                EDITIONS,
+                "--out",
+                "data/interim/pages",
+                "--since",
+                since,
+                "--max-action-calls",
+                str(ACTION_CALLS),
+            ),
+            "the month's Action calls",
+        ),
+        Step("filter defs", (*s, "defs"), "one small file", filt),
+        Step("filter log", (*s, "gap", "--since", since), "the month's Action calls", filt),
+        Step(
+            "filter change_tag",
+            (*s, "stream", "--tag-id", str(TAG_ID_1346), "--since", since),
+            f"{CHANGE_TAG_GB:g} GB",
+            filt,
+        ),
+        Step(
+            "filter compare",
+            (*s, "compare", "--since", since, "--max-action-calls", str(ACTION_CALLS)),
+            "the month's Action calls",
+            filt,
+        ),
+        Step("tables (snapshot)", tables, "no request"),
+        Step("history plan", (*h, "plan"), "no request"),
+        Step("history", (*h, "run"), f"{ACTION_CALLS:,} Action calls in all", act),
+        Step("tables (history)", tables, "no request"),
+        Step("views plan", (*v, "plan", "--end", yesterday), "no request"),
+        Step("views", (*v, "run"), f"{ANALYTICS_CALLS:,} Analytics calls", ana),
+        Step(
+            "edition rules",
+            (PY, "scripts/s3_edition_rules.py", "--top", "20"),
+            "the month's Action calls",
+        ),
+        Step("tables (final)", tables, "no request"),
+        Step(
+            "validate", (*m, "chattagcite.tables", "validate", "data/interim/tables"), "no request"
+        ),
+        Step("numbers", (PY, "scripts/s4_numbers.py"), "no request"),
+        Step(
+            "cover",
+            (*m, "chattagcite.cover", "--last", f"{run[:4]}-{run[4:6]}-{run[6:]}"),
+            "no request",
+        ),
+        Step(
+            "release",
+            (
+                *m,
+                "chattagcite.release",
+                "build",
+                "--version",
+                version,
+                "--final",
+                "--repo-public",
+                *(("--doi", doi) if doi else ()),
+            ),
+            "no request; release check included",
+        ),
+    ]
+
+
+def state_path(run: str) -> Path:
+    return STATE_DIR / run / "state.json"
+
+
+def load_state(run: str) -> dict[str, Any]:
+    p = state_path(run)
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"run": run, "done": []}
+
+
+def save_state(state: dict[str, Any]) -> None:
+    p = state_path(state["run"])
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def run_steps(
+    todo: list[Step], state: dict[str, Any], runner: Any = None, log: Any = None
+) -> tuple[int, str]:
+    """Run the steps not yet done, in order; stop at the first that fails. Returns (exit code,
+    the step that stopped or "")."""
+
+    def default(step: Step) -> int:
+        env = {**os.environ, **dict(step.env)}
+        return subprocess.run(step.argv, env=env, stdout=log, stderr=log).returncode
+
+    runner = runner or default
+    for step in todo:
+        if step.name in state["done"]:
+            continue
+        code = runner(step)
+        if code != 0:
+            state.setdefault("stops", []).append({"step": step.name, "code": code, "at": _now()})
+            save_state(state)
+            return 2, step.name
+        state["done"].append(step.name)
+        save_state(state)
+    return 0, ""
+
+
+INDEX_URL = "https://dumps.wikimedia.org/index.json"
+
+
+def fetch_index(out: Path) -> int:
+    """One request for the dumps' index.json (about 14 MB), logged like every other."""
+    from chattagcite.http import Client, Limits, now_utc
+
+    limits = Limits(max_calls=3, max_bytes=60_000_000, max_file_bytes=60_000_000, kinds=("dumps",))
+    client = Client("data/usage_log.csv", since=now_utc(), limits=limits)
+    status, body, _ = client.fetch(INDEX_URL)
+    if status != 200:
+        print(f"index.json: HTTP {status}")
+        return 2
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(body)
+    print(f"index.json: {len(body):,} bytes")
+    return 0
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def last_editions() -> list[str]:
+    """The editions of the newest snapshot read (its manifest's wikis)."""
+    runs = sorted(Path("data/raw/backfill").glob("2*/manifest.jsonl"))
+    if not runs:
+        return []
+    wikis = set()
+    for line in runs[-1].read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            e = json.loads(line)
+            if e.get("wiki"):
+                wikis.add(e["wiki"])
+    return sorted(wikis)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("plan")
+    p.add_argument("--index", required=True)
+    p.add_argument("--today", default="")
+    r = sub.add_parser("run")
+    r.add_argument("--index", required=True)
+    r.add_argument("--today", default="")
+    r.add_argument("--version", required=True)
+    r.add_argument("--since", required=True)
+    r.add_argument("--doi", default="")
+    r.add_argument("--dry-run", action="store_true")
+    f = sub.add_parser("fetch-index", help="the dumps' index.json, through the project's client")
+    f.add_argument("--out", required=True)
+    args = ap.parse_args(argv)
+    if args.cmd == "fetch-index":
+        return fetch_index(Path(args.out))
+    today = date.fromisoformat(args.today) if args.today else datetime.now(timezone.utc).date()
+    index = json.loads(Path(args.index).read_text(encoding="utf-8"))
+    rd = readiness(index, last_editions(), today)
+    out = asdict(rd)
+    out["not_done"] = {"count": len(rd.not_done), "first": rd.not_done[:10]}
+    print(json.dumps({"readiness": out}, indent=1), flush=True)
+    if args.cmd == "plan":
+        return 0 if rd.ready else 1
+    yesterday = (today - timedelta(days=1)).isoformat().replace("-", "")
+    todo = steps(rd.run, args.index, args.since, args.version, yesterday, args.doi)
+    state = load_state(rd.run)
+    if args.dry_run:
+        for st in todo:
+            mark = "done" if st.name in state["done"] else "to do"
+            env = " ".join(f"{k}={val}" for k, val in st.env)
+            print(f"[{mark}] {st.name}: {env} {' '.join(st.argv[1:])}  (cap: {st.cap})")
+        return 0
+    if not rd.ready:
+        return 1
+    code, stopped = run_steps(todo, state, log=sys.stdout)
+    print(json.dumps({"run": rd.run, "done": state["done"], "stopped_at": stopped}), flush=True)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
