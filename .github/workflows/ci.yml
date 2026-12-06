@@ -3,9 +3,9 @@ name: CI
 # Every action is pinned to a full commit SHA; the comment gives the exact version. Versions are
 # bumped by hand.
 #
-# A push to main or a pull request runs Python 3.12 only, to save Actions minutes. The full
-# matrix, Python 3.10 to 3.13, runs only when started by hand (workflow_dispatch). A newer run
-# on the same branch cancels the one before it.
+# A pull request (and a run started by hand) runs the full matrix, Python 3.10 to 3.13: the four
+# checks main requires before a merge. A push to main runs Python 3.12 only. A newer run on the
+# same branch cancels the one before it.
 
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["3.10", "3.11", "3.12", "3.13"]') || fromJSON('["3.12"]') }}
+        python-version: ${{ github.event_name == 'push' && fromJSON('["3.12"]') || fromJSON('["3.10", "3.11", "3.12", "3.13"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
