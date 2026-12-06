@@ -277,3 +277,82 @@ def score(
         "person_not_removed": sum(b == "not_removed" for _, b in pairs),
         "labels_outside_the_choices": sorted({b for _, b in pairs if b not in TYPES}),
     }
+
+
+#: The fresh check's two pools: links a monthly snapshot holds, and the English filter route's
+#: links that no snapshot holds.
+POOLS = ("snapshot", "filter_route")
+
+
+def draw_cells(
+    removals: Iterable[Removal],
+    cells: dict[tuple[str, str], int],
+    seed: int,
+    exclude: set[tuple[str, int, int | None, str]] | frozenset = frozenset(),
+) -> list[Removal]:
+    """A sample with a fixed number from each (pool, type) cell, leaving out ``exclude``
+    (wiki, page id, removing revision, URL), in shuffled order (the order shows no type)."""
+    by_cell: dict[tuple[str, str], list[Removal]] = {c: [] for c in cells}
+    for r in sorted(removals, key=lambda r: (r.wiki, r.page_id, r.rev_id or 0, r.url)):
+        cell = (r.source, r.rule_type)
+        if cell in by_cell and openable(r) and (r.wiki, r.page_id, r.rev_id, r.url) not in exclude:
+            by_cell[cell].append(r)
+    short = {c: (len(by_cell[c]), n) for c, n in cells.items() if len(by_cell[c]) < n}
+    if short:
+        raise ValueError(f"cells with fewer removals than planned: {short}")
+    rng = random.Random(seed)
+    chosen = [r for c in cells for r in rng.sample(by_cell[c], cells[c])]
+    rng.shuffle(chosen)
+    return chosen
+
+
+def population_cells(removals: Iterable[Removal]) -> dict[str, int]:
+    """The typed, openable removals by ``pool|type``: the weights of the overall figure."""
+    c = Counter(f"{r.source}|{r.rule_type}" for r in removals if openable(r))
+    return dict(sorted(c.items()))
+
+
+def score_fresh(
+    labels: dict[int, dict[str, str]],
+    key: list[dict[str, Any]],
+    population: dict[str, int],
+) -> dict[str, Any]:
+    """The fresh check's agreement: all rows and rows marked sure (by type, with counts, and
+    kappa), each pool, and an overall share weighted by the population's (pool, type) cells.
+
+    The weighted share is the sum over the sampled cells of the cell's share of the population
+    times its agreement in the sample; cells with no labelled row are left out and the weights
+    of the others renormalized (``population_covered`` says how much of the population the
+    labelled cells hold)."""
+    base = score(labels, key)
+    by_pool: dict[str, Any] = {}
+    for pool in POOLS:
+        rows = [k for k in key if k.get("source") == pool]
+        by_pool[pool] = score(labels, rows)
+    cells: dict[str, dict[str, int]] = {}
+    for k in key:
+        mine = labels.get(int(k["row"]), {}).get("your_type", "")
+        if not mine:
+            continue
+        cell = cells.setdefault(f"{k['source']}|{k['rule_type']}", {"labelled": 0, "agree": 0})
+        cell["labelled"] += 1
+        cell["agree"] += mine == k["rule_type"]
+    total = sum(population.values())
+    covered = sum(population.get(c, 0) for c in cells)
+    weighted = None
+    if covered:
+        weighted = round(
+            sum(
+                population.get(c, 0) / covered * v["agree"] / v["labelled"]
+                for c, v in cells.items()
+            ),
+            3,
+        )
+    base["by_pool"] = {p: {"all": v["all"], "sure": v["sure"]} for p, v in by_pool.items()}
+    base["weighted"] = {
+        "share": weighted,
+        "population": total,
+        "population_covered": round(covered / total, 4) if total else None,
+        "cells": {c: {"population": population.get(c, 0), **v} for c, v in sorted(cells.items())},
+    }
+    return base

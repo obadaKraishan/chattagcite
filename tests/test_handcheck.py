@@ -3,6 +3,7 @@
 import csv
 from pathlib import Path
 
+import pytest
 from openpyxl import load_workbook
 
 from chattagcite import handcheck
@@ -101,3 +102,58 @@ def test_only_removals_that_can_be_opened_are_drawn() -> None:
     assert not handcheck.openable(no_rev) and not handcheck.openable(deleted_no_title)
     chosen, _ = handcheck.draw([no_rev, deleted_no_title, ok], 5, seed=1)
     assert chosen == [ok]
+
+
+def _rem(i: int, source: str, t: str) -> handcheck.Removal:
+    return handcheck.Removal(
+        wiki="zzwiki", host="zz.wikipedia.org", page_id=i, url=f"https://zz.example/{i}",
+        tag="chatgpt", rule_type=t, rev_id=1000 + i, title="Zz", source=source,
+    )  # fmt: skip
+
+
+def test_draw_cells_takes_each_cell_and_leaves_out_the_first_sample() -> None:
+    pool = [_rem(i, "snapshot", "section_removed") for i in range(10)]
+    pool += [_rem(100 + i, "filter_route", "citation_removed") for i in range(10)]
+    pool.append(_rem(200, "snapshot", "unknown"))
+    first = pool[0]
+    exclude = {(first.wiki, first.page_id, first.rev_id, first.url)}
+    cells = {("snapshot", "section_removed"): 9, ("filter_route", "citation_removed"): 3}
+    got = handcheck.draw_cells(pool, cells, seed=7, exclude=exclude)
+    assert len(got) == 12 and first not in got
+    assert sum(r.source == "filter_route" for r in got) == 3
+    assert got == handcheck.draw_cells(pool, cells, seed=7, exclude=exclude)
+    with pytest.raises(ValueError, match="fewer"):
+        handcheck.draw_cells(pool, {("snapshot", "section_removed"): 10}, 7, exclude)
+    assert handcheck.population_cells(pool) == {
+        "filter_route|citation_removed": 10,
+        "snapshot|section_removed": 10,
+        "snapshot|unknown": 1,
+    }
+
+
+def test_score_fresh_by_pool_and_weighted() -> None:
+    key = [
+        {"row": 1, "source": "snapshot", "rule_type": "section_removed"},
+        {"row": 2, "source": "snapshot", "rule_type": "section_removed"},
+        {"row": 3, "source": "filter_route", "rule_type": "citation_removed"},
+        {"row": 4, "source": "filter_route", "rule_type": "revert"},
+    ]
+    labels = {
+        1: {"your_type": "section_removed", "sure": "yes"},
+        2: {"your_type": "citation_removed", "sure": "no"},
+        3: {"your_type": "citation_removed", "sure": "yes"},
+        4: {"your_type": "", "sure": ""},
+    }
+    pop = {
+        "snapshot|section_removed": 100,
+        "filter_route|citation_removed": 300,
+        "filter_route|revert": 600,
+    }
+    res = handcheck.score_fresh(labels, key, pop)
+    assert res["all"]["agree"] == 2 and res["all"]["labelled"] == 3
+    assert res["sure"]["labelled"] == 2 and res["sure"]["agree"] == 2
+    assert res["by_pool"]["snapshot"]["all"]["agree"] == 1
+    assert res["by_pool"]["filter_route"]["all"]["labelled"] == 1
+    # cells labelled: snapshot|section (1 of 2 agree, 100) and filter|citation (1 of 1, 300)
+    assert res["weighted"]["share"] == round(100 / 400 * 0.5 + 300 / 400 * 1.0, 3)
+    assert res["weighted"]["population_covered"] == 0.4
