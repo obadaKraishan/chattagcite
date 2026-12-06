@@ -25,18 +25,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections import Counter
 from datetime import date
 from pathlib import Path
 
-from chattagcite.http import ApiError, Client, Limits
+from chattagcite.http import ApiError, Client, Limits, exit_cleanly_on_term, now_utc
 from chattagcite.tables import read
 
 OUT = Path("data/interim/s3")
 EDITIONS = Path("data/interim/s1/editions.csv")
-SINCE = "2026-12-05T13:00:00Z"
+#: The batch's start and its Action API budget, counted from there (the monthly job passes the
+#: month's start and budget; by hand, from now).
+SINCE = os.environ.get("CHATTAGCITE_SINCE", "")
+BUDGET = int(os.environ.get("CHATTAGCITE_BUDGET", "150000"))
 META = "meta.wikimedia.org"
 #: A pattern or list line that mentions a tag (or the chatbot value the tag carries).
 TAG_WORDS = re.compile(
@@ -229,10 +233,11 @@ def main() -> int:
     ap.add_argument("--top", type=int, default=20)
     ap.add_argument("--extra", nargs="*", default=[])
     args = ap.parse_args()
+    exit_cleanly_on_term()
     client = Client(
         "data/usage_log.csv",
-        limits=Limits(max_calls=150_000, kinds=("action",)),
-        since=SINCE,
+        limits=Limits(max_calls=BUDGET, kinds=("action",)),
+        since=SINCE or now_utc(),
         respect_quiet=True,
     )
     host = hosts()

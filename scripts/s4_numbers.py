@@ -22,20 +22,49 @@ import json
 import statistics
 import sys
 from collections import Counter, defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from chattagcite.backfill import read_manifest
 from chattagcite.survival import removed_within, type_shares_within
 from chattagcite.tables import read
 
 TABLES = Path("data/interim/tables")
+HISTORY = Path("data/interim/history/results.jsonl")
 S3 = Path("data/interim/s3/results")
 OUT = Path("data/interim/s4/results")
-LAST_SNAPSHOT = datetime(2026, 12, 1, tzinfo=timezone.utc)
-#: The day the history read the pages (S3): a link still in its page then is censored there.
-HISTORY_READ = datetime(2026, 12, 5, tzinfo=timezone.utc)
+#: The day S3's history read its pages (5 to 6 Dec 2026, UTC): a link still in its page then is
+#: censored at the start of that day. A page read again from 7 Dec on is censored at the start
+#: of the day it was read.
+HISTORY_READ_S3 = datetime(2026, 12, 5, tzinfo=timezone.utc)
+S3_READ_UNTIL = "2026-12-07"
 BEFORE = ("2025-03", "2026-02")  # twelve months before the guideline's month
-AFTER = ("2026-04", "2026-11")  # the full months after it
+AFTER_FROM = "2026-04"  # the first full month after it
+
+
+def last_snapshot() -> datetime:
+    """The newest snapshot's day (the links' latest ``last_seen``), at 00:00 UTC."""
+    newest = max(r["last_seen"] for r in read(TABLES / "links.parquet"))
+    return datetime.combine(newest, datetime.min.time(), timezone.utc)
+
+
+def after_months(last: datetime) -> tuple[str, str]:
+    """The full months after the guideline, up to the month before the newest snapshot."""
+    return (AFTER_FROM, (last - timedelta(days=1)).strftime("%Y-%m"))
+
+
+def history_read(path: Path = HISTORY) -> dict[int, datetime]:
+    """When the history last read each English page (its latest results line)."""
+    out: dict[int, datetime] = {}
+    for line in read_manifest(path):
+        if line.get("wiki") != "enwiki":
+            continue
+        at = str(line.get("at") or "")
+        if not at or at < S3_READ_UNTIL:
+            out[line["page_id"]] = HISTORY_READ_S3
+        else:
+            out[line["page_id"]] = datetime.fromisoformat(at[:10]).replace(tzinfo=timezone.utc)
+    return out
 
 
 def days(a: datetime, b: datetime) -> float:
@@ -43,6 +72,8 @@ def days(a: datetime, b: datetime) -> float:
 
 
 def english_time_to_removal() -> dict:
+    last_snap = last_snapshot()
+    read_at = history_read()
     filt = [r for r in read(TABLES / "enwiki_filter_additions.parquet") if r["namespace"] == 0]
     links = {
         (r["page_id"], r["url"]): r
@@ -57,11 +88,11 @@ def english_time_to_removal() -> dict:
         if r["reached_snapshot"]:
             lk = links[(r["page_id"], r["url"])]
             if lk["status"] == "present":
-                if t0 > LAST_SNAPSHOT:  # added again after the last snapshot: unknown since
+                if t0 > last_snap:  # added again after the last snapshot: unknown since
                     rows.append((0.0, False))
                     c["reached_present_added_again_after_last_snapshot"] += 1
                 else:
-                    rows.append((days(t0, LAST_SNAPSHOT), False))
+                    rows.append((days(t0, last_snap), False))
                     c["reached_present_censored"] += 1
             elif lk["removed_at"] is not None:
                 d = days(t0, lk["removed_at"])
@@ -85,7 +116,7 @@ def english_time_to_removal() -> dict:
             typed.append((days(t0, r["removed_at"]), r["removal_type"] or "unknown"))
             c["no_snapshot_removed"] += 1
         elif st in ("still_in_source", "no_revision_after"):
-            rows.append((days(t0, HISTORY_READ), False))
+            rows.append((days(t0, read_at.get(r["page_id"], HISTORY_READ_S3)), False))
             c["no_snapshot_present_censored"] += 1
         else:  # hidden text: removed at an unknown time, known present only when added
             rows.append((0.0, False))
@@ -176,24 +207,25 @@ def english_series() -> dict:
         return round(sum(vals) / len(vals), 1)
 
     other_months = {r["month"]: r["other_pages_counted"] for r in rows}
+    after = after_months(last_snapshot())
     return {
         "before": f"{BEFORE[0]} to {BEFORE[1]}",
-        "after": f"{AFTER[0]} to {AFTER[1]}",
+        "after": f"{after[0]} to {after[1]}",
         "articles_counted_mean": [
             mean(*BEFORE, "article_links_counted"),
-            mean(*AFTER, "article_links_counted"),
+            mean(*after, "article_links_counted"),
         ],
         "articles_scaled_mean": [
             mean(*BEFORE, "article_links_scaled"),
-            mean(*AFTER, "article_links_scaled"),
+            mean(*after, "article_links_scaled"),
         ],
         "other_pages_counted_mean": [
             mean(*BEFORE, "other_pages_counted"),
-            mean(*AFTER, "other_pages_counted"),
+            mean(*after, "other_pages_counted"),
         ],
         "other_pages_2026_10_and_11": [other_months.get("2026-10"), other_months.get("2026-11")],
         "namespaces_seen": [int(k[3:]) for k in keys],
-        "last_full_month": AFTER[1],
+        "last_full_month": after[1],
         "note": "user pages (namespaces 2 and 3) are counted here, never listed",
     }
 

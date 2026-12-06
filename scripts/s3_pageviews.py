@@ -30,7 +30,15 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
-from chattagcite.http import BudgetExceeded, Client, Limits, SourceBlocked, now_utc
+from chattagcite.backfill import read_manifest
+from chattagcite.http import (
+    BudgetExceeded,
+    Client,
+    Limits,
+    SourceBlocked,
+    exit_cleanly_on_term,
+    now_utc,
+)
 from chattagcite.pageviews import series_done
 from chattagcite.tables import read, read_history
 
@@ -128,14 +136,15 @@ def url(p: dict) -> str:
 
 
 def read_jsonl(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    with path.open(encoding="utf-8") as fh:
-        return [json.loads(x) for x in fh if x.strip()]
+    """A JSONL file's lines (a last line cut short by a kill is left out)."""
+    return read_manifest(path)
 
 
-def run(max_n: int = 0, quiet_check=None) -> None:
+def run(max_n: int = 0, quiet_check=None) -> str:
+    """Fetch the planned series not yet fetched; return "" when done, or why it stopped early
+    ("cap": the budget; "blocked": the source)."""
     jobs = read_jsonl(PLAN)
+    stopped = ""
     # an article counts as done when its latest series starts no later than the plan's start
     # (a history redone since may have found an earlier adding date) and reaches its end (a
     # monthly update fetches the new days)
@@ -163,9 +172,11 @@ def run(max_n: int = 0, quiet_check=None) -> None:
             data = client.get_json(url(p))
         except BudgetExceeded as exc:
             print(f"Stopped: {exc}", flush=True)
+            stopped = "cap"
             break
         except SourceBlocked as exc:
             print(f"Stopped: {exc}", flush=True)
+            stopped = "blocked"
             break
         except RuntimeError as exc:
             line.update(status="error", error=str(exc)[:200])
@@ -188,6 +199,7 @@ def run(max_n: int = 0, quiet_check=None) -> None:
                 f"{now_utc()} articles {n} (+{len(done)} before) {p['wiki']} {line['status']}",
                 flush=True,
             )
+    return stopped
 
 
 def status() -> dict:
@@ -214,10 +226,11 @@ def main() -> int:
     f.add_argument("--end", required=True)
     sub.add_parser("status")
     args = ap.parse_args()
+    exit_cleanly_on_term()
     if args.cmd == "plan":
         print(json.dumps(plan(args.end), indent=1))
     elif args.cmd == "run":
-        run(args.max)
+        return {"cap": 3, "blocked": 4}.get(run(args.max), 0)
     elif args.cmd == "follow":
         follow(args.end)
     else:

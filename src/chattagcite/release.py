@@ -1126,6 +1126,10 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("--doi")
     args = ap.parse_args(argv)
     pack = args.out / args.version
+    if args.cmd == "build" and pack.exists() and facts_path(pack).exists():
+        # built already (a job stopped after the build and before it was recorded): check it
+        print(f"{pack.name} is built already: checking it")
+        args.cmd = "check"
     if args.cmd == "build":
         facts = card.gather_facts()
         names = hidden_names(
@@ -1133,9 +1137,22 @@ def main(argv: list[str] | None = None) -> int:
             Path("data/interim/siteinfo/hidden_namespaces.json"),
         )
         cover = Path("data/interim/cover") / COVER
+        # built under a temporary name and renamed once whole: a stopped build is moved aside
+        # and built again
+        part = args.out / f"{args.version}.part"
+        if part.exists():
+            aside = (
+                args.out / "superseded" / f"{part.name}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+            )
+            aside.parent.mkdir(parents=True, exist_ok=True)
+            part.rename(aside)
+            if facts_path(part).exists():
+                facts_path(part).rename(aside.parent / facts_path(aside).name)
+        if pack.exists():
+            raise FileExistsError(f"{pack} exists without its facts; move it aside first.")
         m = build(
             args.tables,
-            pack,
+            part,
             args.version,
             facts,
             names,
@@ -1145,6 +1162,8 @@ def main(argv: list[str] | None = None) -> int:
             repo_public=args.repo_public,
             doi=args.doi,
         )
+        facts_path(part).rename(facts_path(pack))
+        part.rename(pack)
         print(
             json.dumps(
                 {
