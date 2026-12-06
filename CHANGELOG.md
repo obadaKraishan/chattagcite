@@ -7,6 +7,32 @@ All notable changes to ChatTagCite are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- The monthly job ends at once when this month's run is already on the Hub
+  (`python -m chattagcite.monthly delivered`, from `data/release/deliveries.jsonl`): December's
+  run is in 0.1.0, so its starts on 7 to 12 December 2026 send no request. The job records the
+  draft pull request it opens (`record-delivery`), so the nights after it end at once too.
+- The month's caps, with a 20% margin over January's expected load: dumps 25 GB (was 22),
+  English `change_tag` 9 GB (was 8), Analytics 24,000 calls (was 18,000), Action 25,000.
+- The month's caps can be set from the environment (`CHATTAGCITE_DUMPS_GB`,
+  `CHATTAGCITE_CHANGE_TAG_GB`, `CHATTAGCITE_ACTION_CALLS`, `CHATTAGCITE_ANALYTICS_CALLS`), and a
+  rehearsal can end the views on a given day (`CHATTAGCITE_VIEWS_END`) and read only the first
+  part of `change_tag` (`CHATTAGCITE_CHANGE_TAG_PREFIX_GB`, marked partial in its manifest).
+
+### Fixed (found reading the monthly job before its rehearsal)
+- `filter defs` no longer needs `--since`, and the job passes the month's start to it.
+- `filter log` adds only the hits newer than the last one kept, instead of refusing to run
+  once the log file exists and reading the whole log again.
+- The snapshot, history and views steps exit non-zero when a cap or the source stops them, so
+  the job goes on with them the next night instead of marking them done.
+- The edition rules count their Action calls from the month's start, with the month's budget.
+- The tables read the newest `change_tag` file, not the oldest; the card reads the rules step's
+  own summary; the numbers take the last snapshot and the last full month from the data.
+- A step stopped by SIGTERM closes what it holds (its stream's usage-log line is written), the
+  job records the stop, and the next start goes on at that step; a manifest line cut short by a
+  kill is left out when read; a snapshot file written just before a kill is kept; `change_tag`
+  and the release pack are written under a temporary name and renamed once whole.
+- Edit-tag descriptions are no longer asked for (they link to user pages), and a tag's display
+  name keeps no link to a user page.
 - `docs/data-card.md`, the data card of 0.1.0 as published, and `docs/publish.md`: versions,
   the monthly update and what is checked before a monthly version is merged.
 - The Zenodo DOI of the code and documents (all versions, 10.5281/zenodo.24893999; 0.1.0, 10.5281/zenodo.24894000) in the

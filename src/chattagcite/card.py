@@ -17,6 +17,7 @@ from chattagcite import release
 TABLES_DIR = Path("data/interim/tables")
 S3 = Path("data/interim/s3/results")
 S4 = Path("data/interim/s4/results")
+RULES_SUMMARY = Path("data/interim/s3/edition_rules_summary.json")
 STREAM = Path("data/raw/stream/manifest.jsonl")
 #: Editions whose edit filters only registered users can read (`edition_rules`).
 HIDDEN_FILTER_EDITIONS_KEY = "patterns_readable"
@@ -134,7 +135,8 @@ def gather_facts() -> dict[str, Any]:
     p = S4 / "english_series_by_namespace.csv"
     if p.exists():
         series = list(csv.DictReader(p.open(encoding="utf-8")))
-    rules = _json(S3 / "edition_rules_summary.json") or {}
+    # the rules step's own summary (the monthly job rewrites it); S3's copy if it is missing
+    rules = _json(RULES_SUMMARY) or _json(S3 / "edition_rules_summary.json") or {}
     hidden_editions = [
         w for w, v in rules.get("by_edition", {}).items() if not v.get(HIDDEN_FILTER_EDITIONS_KEY)
     ]

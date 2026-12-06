@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from chattagcite.backfill import append_manifest, read_manifest
-from chattagcite.http import Client, Limits, now_utc
+from chattagcite.http import Client, Limits, exit_cleanly_on_term, now_utc
 
 USER_NAMESPACES = frozenset({2, 3})
 PER_CALL = 50
@@ -109,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--per-minute", type=float, default=60)
     ap.add_argument("--max-action-calls", type=int, default=40_000)
     args = ap.parse_args(argv)
+    exit_cleanly_on_term()
     client = Client(
         args.log,
         limits=Limits(max_calls=args.max_action_calls, kinds=("action",)),

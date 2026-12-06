@@ -12,7 +12,8 @@ starts from that revision.
 
 ``run`` works through the jobs in order (pages with new or gone links first, then the English
 filter-route removals, then the links of the first snapshot) and appends one line per page to
-the results file, which is also the progress file: a stopped run resumes at the next page. Every
+the results file, which is also the progress file: a stopped run resumes at the next page (it
+exits 3 when the budget stopped it, 4 when the source did, 5 after 20 errors in a row). Every
 request goes through the shared lock (0.35 s between any two, ``maxlag=5``), sleeps through the
 Monday window, and counts against the session's budget of Action API calls. Page text is read in
 memory and never written; no request asks for a user or an edit summary.
@@ -32,7 +33,16 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from chattagcite import linkhistory, models
-from chattagcite.http import ApiError, BudgetExceeded, Client, Limits, SourceBlocked, now_utc
+from chattagcite.backfill import read_manifest
+from chattagcite.http import (
+    ApiError,
+    BudgetExceeded,
+    Client,
+    Limits,
+    SourceBlocked,
+    exit_cleanly_on_term,
+    now_utc,
+)
 from chattagcite.tables import read
 
 TABLES = Path("data/interim/tables")
@@ -180,10 +190,8 @@ def _dedupe(tasks: list[dict]) -> list[dict]:
 
 
 def read_jsonl(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    with path.open(encoding="utf-8") as fh:
-        return [json.loads(line) for line in fh if line.strip()]
+    """A JSONL file's lines (a last line cut short by a kill is left out)."""
+    return read_manifest(path)
 
 
 def run(
@@ -193,7 +201,9 @@ def run(
     seed: int = 20261205,
     redo: tuple[str, ...] = (),
     redo_before: str = "",
-) -> None:
+) -> str:
+    """Work through the plan; return "" when every page is done, or why it stopped early
+    ("cap": the budget; "blocked": the source)."""
     jobs = read_jsonl(PLAN)
     if redo:  # pages whose latest results hold one of these statuses are worked on again
         latest: dict[tuple[str, int], dict] = {}
@@ -247,6 +257,7 @@ def run(
     summaries = linkhistory.Summaries(PHRASES)
     pages = 0
     errors_in_row = 0
+    stopped = ""
     start = time.monotonic()
     calls_start = client.used()[0]
     for jb in jobs:
@@ -277,9 +288,11 @@ def run(
             errors_in_row = 0
         except BudgetExceeded as exc:
             print(f"Stopped: {exc}", flush=True)
+            stopped = "cap"
             break
         except SourceBlocked as exc:
             print(f"Stopped: {exc}", flush=True)
+            stopped = "blocked"
             break
         except (ApiError, KeyError, ValueError, RuntimeError) as exc:
             line["error"] = f"{type(exc).__name__}: {getattr(exc, 'code', '') or exc}"[:200]
@@ -303,7 +316,14 @@ def run(
             )
         if errors_in_row >= 20:
             print("Stopped: 20 pages in a row ended in an error.", flush=True)
+            stopped = "errors"
             break
+    return stopped
+
+
+#: Exit codes of ``run`` when it stops before the end of the plan (the monthly job goes on
+#: with the step the next night).
+STOP_CODES = {"cap": 3, "blocked": 4, "errors": 5}
 
 
 def retype(since: str, until: str) -> dict:
@@ -511,16 +531,18 @@ def main() -> int:
     s = sub.add_parser("status")
     s.add_argument("--file", default=str(RESULTS))
     args = ap.parse_args()
+    exit_cleanly_on_term()
     if args.cmd == "plan":
         print(json.dumps(plan(), indent=1))
     elif args.cmd == "run":
-        run(
+        stopped = run(
             sample=args.sample,
             out=Path(args.out),
             max_pages=args.max_pages,
             redo=tuple(args.redo_status),
             redo_before=args.redo_before,
         )
+        return STOP_CODES.get(stopped, 0)
     elif args.cmd == "retype-v3":
         print(json.dumps(retype_v3(args.until), indent=1))
     elif args.cmd == "retype":

@@ -114,6 +114,23 @@ class ApiError(RuntimeError):
         self.code = code
 
 
+def exit_cleanly_on_term() -> None:
+    """Turn the first SIGTERM into ``SystemExit(143)``.
+
+    A job stopped by ``launchctl kill`` (or any SIGTERM) then closes what it holds as it
+    leaves: a stream's usage-log line is written, a file being written is closed, and the
+    shared lock is let go. Further SIGTERMs are ignored while it does so. Call it once, from the
+    main thread, at the start of a command (and in each worker process).
+    """
+    import signal
+
+    def handler(signum: int, frame: Any) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, handler)
+
+
 def default_lock_file(environ: dict[str, str] | None = None, platform: str | None = None) -> Path:
     """The shared lock file: ``$WIKIMEDIA_LOCK_FILE``, or one in the user's cache folder."""
     env = os.environ if environ is None else environ

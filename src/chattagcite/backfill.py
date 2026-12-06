@@ -12,7 +12,8 @@ file's status from the run's ``dumpstatus.json``, streams the file once, decompr
 filters it on the fly, checks its SHA-1 against the status, and writes the tagged rows to
 ``DIR/<run>/<wiki>.parquet`` (once, read-only) with a line in ``DIR/<run>/manifest.jsonl``. The
 manifest is the progress file: a wiki already in it is skipped, so a stopped job can restart.
-Nothing else from the dump touches the disk.
+``stream`` exits 3 when a planned wiki is not done (the byte cap, a failed check, an error), so
+the monthly job goes on with it the next night. Nothing else from the dump touches the disk.
 
 The rows are facts only (ids, the URL, the tag); the page's namespace is not known while
 streaming, so no title is ever read here.
@@ -36,7 +37,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from chattagcite import dumps, sqldump
-from chattagcite.http import Client, Limits, now_utc
+from chattagcite.http import Client, Limits, exit_cleanly_on_term, now_utc
 
 GB = 1_000_000_000
 #: Passes over a run's missing wikis (a network error, a failed check) before stopping.
@@ -131,12 +132,11 @@ def raw_rows(wiki: str, run: str, found: Iterable[tuple[sqldump.Row, list]]) -> 
 
 
 def write_parquet_once(rows: list[dict], dest: Path) -> None:
-    """Write the rows to ``dest``, which must not exist; the file is made read-only."""
+    """Write the rows to ``dest`` once; the file is made read-only. If ``dest`` exists with the
+    same rows it is kept as it is; with other rows it is an error."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    if dest.exists():
-        raise FileExistsError(f"{dest} exists. Raw files are written once.")
     schema = pa.schema(
         [
             ("wiki", pa.string()),
@@ -152,6 +152,12 @@ def write_parquet_once(rows: list[dict], dest: Path) -> None:
         ]
     )
     table = pa.Table.from_pylist(rows, schema=schema)
+    if dest.exists():
+        # A job killed after writing the file and before its manifest line streams the file
+        # again: the same rows keep the file as it is; other rows are an error.
+        if pq.read_table(dest).equals(table):
+            return
+        raise FileExistsError(f"{dest} exists with other rows. Raw files are written once.")
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
     tmp.unlink(missing_ok=True)
@@ -181,10 +187,23 @@ def append_manifest(path: Path, entry: dict) -> None:
 
 
 def read_manifest(path: Path) -> list[dict]:
+    """The lines of a JSONL file. A last line cut short (a job killed while it wrote, so the
+    file does not end with a newline) is left out; any other bad line is an error."""
     if not path.exists():
         return []
-    with path.open(encoding="utf-8") as fh:
-        return [json.loads(line) for line in fh if line.strip()]
+    text = path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    out = []
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            if i == len(lines) - 1 and not text.endswith("\n"):
+                break
+            raise
+    return out
 
 
 def stream_one(job: Job, client: Client | None = None, tries: int = 2) -> dict:
@@ -321,7 +340,7 @@ def stream_run(
     results: list[dict] = []
     budget_used = 0
     pending: dict[Future, int] = {}
-    with ProcessPoolExecutor(max_workers=workers) as pool:
+    with ProcessPoolExecutor(max_workers=workers, initializer=exit_cleanly_on_term) as pool:
         queue = list(todo)
         while queue or pending:
             while queue and len(pending) < workers:
@@ -475,6 +494,7 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--plan", required=True)
     t.add_argument("--raw", default="data/raw/backfill")
     args = ap.parse_args(argv)
+    exit_cleanly_on_term()
 
     if args.cmd == "plan":
         index = json.loads(Path(args.index).read_text(encoding="utf-8"))
@@ -511,6 +531,12 @@ def main(argv: list[str] | None = None) -> int:
             interval,
             est,
         )
+        left = sorted(set(wikis) - done_wikis(Path(args.out), args.run))
+        if left:
+            # a cap, a failed check or an error: the step is not done, and the next night
+            # goes on with these wikis
+            print(json.dumps({"run": args.run, "not_done": len(left), "first": left[:10]}))
+            return 3
     elif args.cmd == "all":
         if args.workers > 2:
             ap.error("at most two connections to dumps.wikimedia.org")

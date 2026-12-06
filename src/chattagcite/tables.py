@@ -697,8 +697,8 @@ def build_all(
 
         ct = sorted(Path("data/raw/filter1346").glob("enwiki-*-change_tag-*.parquet"))
         revs: set[int] = set()
-        if ct:
-            col = pq.read_table(ct[0], columns=["rev_id"]).column("rev_id").to_pylist()
+        if ct:  # the newest run's (a tag stays on its revision, so it holds the older ones)
+            col = pq.read_table(ct[-1], columns=["rev_id"]).column("rev_id").to_pylist()
             revs = {r for r in col if r is not None}
         tables["enwiki_filter_additions"] = add_filter_history(
             build_filter_additions(

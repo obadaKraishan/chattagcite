@@ -107,6 +107,25 @@ def redact(url: str) -> str:
     return f"{url[:start]}{prefix}:{REDACTED}{url[end:]}"
 
 
+#: Wikitext links, HTML anchors and URLs to a user page or to an account's contributions, in
+#: English (the display text of such a link is often the name itself, so it goes too).
+_USER_TARGET = r"(?:User|User[ _]talk)\s*:|Special\s*:\s*Contributions/"
+_USER_ANCHOR = re.compile(
+    r"<a\b[^>]*href=[\"'][^\"']*/wiki/(?:" + _USER_TARGET + r")[^>]*>.*?</a>", re.I | re.S
+)
+_USER_WIKILINK = re.compile(r"\[\[\s*(" + _USER_TARGET + r")(?!\[redacted\]\]\])[^\]]*\]\]", re.I)
+_USER_URL = re.compile(r"(/wiki/(?:" + _USER_TARGET + r"))(?!\[redacted\])[^\s\"'<>|\]#?&]*", re.I)
+
+
+def redact_user_links(text: str) -> str:
+    """English wikitext or HTML with every link to a user page or to an account's
+    contributions cut to ``[redacted]``, display text included (edit-tag descriptions and
+    names link to them)."""
+    text = _USER_ANCHOR.sub(REDACTED, text)
+    text = _USER_WIKILINK.sub(lambda m: "[[" + m.group(1) + REDACTED + "]]", text)
+    return _USER_URL.sub(lambda m: m.group(1) + REDACTED, text)
+
+
 def wiki_hosts_in(urls: Iterable[str]) -> set[str]:
     """The Wikimedia wiki hosts among ``urls`` whose titles have a namespace-like prefix."""
     out = set()
