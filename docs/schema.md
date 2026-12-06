@@ -80,6 +80,7 @@ both are counted in `counts`.
 | `removed_rev_id` | int, null | the revision that removed the link |
 | `removed_at` | timestamp (UTC), null | when it was saved |
 | `removal_type` | text, null | how a gone article link left the page (below); null for a present link |
+| `removed_by_bot` | text, null | for a dated removal: `yes` when the removing edit's account is in the edition's or the global bot group, `no` when it is not (an IP address and a temporary account included), `unknown` when the account is hidden or the edit cannot be read; groups as read when the mark was made, not at the time of the edit ([method §7a](method.md#7a-removal-types-and-the-hand-check)); null without a removing revision |
 | `views_while_present` | int, null | the article's daily views (all access, user agent) from the adding day up to the removal day, or through the last full day fetched for a link still present; null when either end is not dated |
 
 Key: `link_id`. The history covers article links (namespace 0); its method is in
@@ -116,12 +117,15 @@ Key: `link_id`. The history covers article links (namespace 0); its method is in
 | `citation_removed` | the link went while the text around it stays (removed, or replaced by another source) |
 | `unknown` | a text is hidden, or the removing revision was not found |
 
-A removing revision's edit summary is the one summary ever requested, and only when the texts
-would decide its type; it is read in memory for an undo or a revert and never kept
-([method §7a](method.md#7a-removal-types-and-the-hand-check)).
+Two things are read about removing edits only, each asked for by revision id and read in
+memory ([method §7a](method.md#7a-removal-types-and-the-hand-check)): the edit summary, only
+when the texts would decide the type, for an undo or a revert (yes or no); and the edit's user,
+matched against the edition's and the global bot lists, for `removed_by_bot` (yes, no or
+unknown). Only those answers are kept, never a summary or an account.
 
-No removal is attributed to an account, bot or human. An edit tag that names a tool (for
-example AutoWikiBrowser) may be kept as an edit tag.
+No removal names an account, bot or human: `removed_by_bot` says only whether the account is in
+a bot group. An edit tag that names a tool (for example AutoWikiBrowser) may be kept as an edit
+tag.
 
 ## `counts`: by edition, snapshot, tag and namespace
 
@@ -162,6 +166,7 @@ Each is compared with its parent revision once; the diff is read in memory only.
 | `remove_status` | text, null | for an article link that no snapshot holds: what the history found (as in `links`) |
 | `removed_rev_id`, `removed_at` | int, timestamp, null | the revision that removed it, and when |
 | `removal_type` | text, null | how it left the page (as in `links`) |
+| `removed_by_bot` | text, null | whether the removing edit's account is in a bot group (as in `links`) |
 
 Key: (`rev_id`, `timestamp`, `url`, `namespace`). A revision that added several tagged links
 has one row for each.

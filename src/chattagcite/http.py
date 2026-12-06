@@ -16,7 +16,7 @@ Every request:
   the usage log so that separate processes share it;
 - adds one line to the usage log: time, method, host, path, status, bytes and kind.
 
-The log never holds a response body, and the client never asks for user names or ids.
+The log never holds a response body, and no request names a user or a user id.
 
 The shared lock
 ---------------

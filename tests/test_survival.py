@@ -31,5 +31,11 @@ def test_type_shares_within() -> None:
     ]
     got = type_shares_within(rows, [1, 7, 30], "tag_stripped")
     assert got["1"] == {"removed": 2, "tag_stripped": 1, "share": 0.5}
-    assert got["7"]["share"] == round(2 / 3, 4) and got["30"]["removed"] == 4
+    assert got["7"]["share"] == 2 / 3 and got["30"]["removed"] == 4  # unrounded
     assert type_shares_within([], [1], "tag_stripped")["1"]["share"] is None
+
+
+def test_shares_are_unrounded_so_a_percent_is_rounded_once() -> None:
+    # 21 of 41 at risk removed within a day: the share is 21/41 exactly, not 0.5122
+    rows = [(0.5, True)] * 21 + [(2.0, False)] * 20
+    assert removed_within(rows, [1])["removed_within_days"]["1"] == 21 / 41

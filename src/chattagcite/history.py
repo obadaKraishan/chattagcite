@@ -2,7 +2,8 @@
 
 Page text is fetched only to test whether a link is present. It stays in memory, is searched
 for the link, and is never written anywhere; what leaves this module are revision ids,
-timestamps, size changes, edit tags and a removal type. No request asks for a user name or id.
+timestamps, size changes, edit tags and a removal type. No request here asks for a user name
+or id.
 
 The search assumes the link, once added, stays until it is removed: it looks for the change
 from absent to present (or present to absent) among the revisions of a time window, testing

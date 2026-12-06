@@ -18,6 +18,9 @@ TABLES_DIR = Path("data/interim/tables")
 S3 = Path("data/interim/s3/results")
 S4 = Path("data/interim/s4/results")
 RULES_SUMMARY = Path("data/interim/s3/edition_rules_summary.json")
+MARKS = Path("data/interim/history/bot_marks.jsonl")
+#: Editions whose stripped tags are given on their own (78 to 89% of their removals).
+OWN_LANGS = ("hewiki", "ukwiki", "idwiki")
 STREAM = Path("data/raw/stream/manifest.jsonl")
 #: Editions whose edit filters only registered users can read (`edition_rules`).
 HIDDEN_FILTER_EDITIONS_KEY = "patterns_readable"
@@ -68,6 +71,36 @@ def _json(path: Path) -> dict[str, Any] | None:
 
 def _rows(name: str) -> list[dict[str, Any]]:
     return pq.read_table(TABLES_DIR / f"{name}.parquet").to_pylist()
+
+
+def bot_marks(links: list[dict[str, Any]], filt: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The dated removals' bot marks: stripped tags, other types, and the stripped tags of
+    Hebrew, Ukrainian and Indonesian, with the day the bot groups were read."""
+    rows = [(r["wiki"], r["removal_type"], r.get("removed_by_bot")) for r in links
+            if r.get("removed_rev_id") is not None]  # fmt: skip
+    rows += [("enwiki", r["removal_type"], r.get("removed_by_bot")) for r in filt
+             if r.get("removed_rev_id") is not None and not r.get("reached_snapshot")]  # fmt: skip
+    if not any(m for _, _, m in rows):
+        return None
+
+    def count(sel: list[tuple[str, str, Any]]) -> dict[str, int]:
+        c = Counter(m for _, _, m in sel)
+        return {"yes": c["yes"], "no": c["no"], "known": c["yes"] + c["no"]}
+
+    marks = (
+        [json.loads(x) for x in MARKS.read_text(encoding="utf-8").splitlines() if x]
+        if MARKS.exists()
+        else []
+    )
+    days = sorted({m["lists_read"] for m in marks})
+    return {
+        "stripped": count([x for x in rows if x[1] == "tag_stripped"]),
+        "other": count([x for x in rows if x[1] != "tag_stripped"]),
+        "own_stripped": count([x for x in rows if x[1] == "tag_stripped" and x[0] in OWN_LANGS]),
+        "unknown": sum(m == "unknown" for _, _, m in rows),
+        "not_marked": sum(m is None for _, _, m in rows),
+        "lists_read": days[0] if len(days) == 1 else (f"{days[0]} to {days[-1]}" if days else ""),
+    }
 
 
 def bot_pages() -> dict[str, Any] | None:
@@ -200,6 +233,7 @@ def gather_facts() -> dict[str, Any]:
         },
         "stream": stream,
         "bot_pages": bot_pages(),
+        "bot_marks": bot_marks(art, _rows("enwiki_filter_additions")),
         "rule_editions": sorted({r["wiki"] for r in _rows("edition_rules")}),
         "regimes": [
             {k: (str(v) if v is not None else None) for k, v in r.items()} for r in _rows("regimes")
@@ -315,10 +349,21 @@ def fresh_text(f: dict[str, Any]) -> str:
         f"{a['agree'] + both} of {a['labelled']} agree. Weighted by the population's types and "
         f"pools, {100 * w['share']:.1f}% of the typed removals would be typed as the author "
         f"typed them; the heaviest cells (reverts and stripped tags of the filter route) rest on "
-        f"one labelled row each, so this weighted figure is rough. The sample was drawn mostly "
+        f"one labelled row each, and {single_row_weight(w)}, so this weighted figure is rough. "
+        f"The sample was drawn mostly "
         f"from the two types where the first check disagreed, so its plain share is lower by "
         f"design."
     )
+
+
+def single_row_weight(w: dict[str, Any]) -> str:
+    """How much of the weighted figure rests on the three heaviest cells with one labelled row."""
+    cells = w.get("cells") or {}
+    total = sum(c["population"] for c in cells.values()) or 1
+    one = sorted((c["population"] for c in cells.values() if c["labelled"] == 1), reverse=True)
+    share = sum(one[:3]) / total
+    words = "about half" if 0.45 <= share <= 0.55 else f"{_r(100 * share)}%"
+    return f"{words} of that weight rests on three labelled rows"
 
 
 def removed_means(km: dict[str, Any]) -> str:
@@ -359,6 +404,30 @@ def bot_text(f: dict[str, Any]) -> str:
         f"Wikipedia ({t['title']}), which {t['does']}, chatbots' tags among them. The search "
         "cannot tell which removals that bot made: a stripped tag may come from an editor, a "
         "tool or a bot."
+    )
+
+
+def bot_mark_text(f: dict[str, Any]) -> str:
+    """The bot accounts' share of the dated removals (``removed_by_bot``), beside the stripped
+    tags."""
+    b = f.get("bot_marks")
+    if not b or not b.get("stripped", {}).get("known"):
+        return ""
+    st, other, own = b["stripped"], b["other"], b["own_stripped"]
+
+    def pct(x: dict[str, Any]) -> str:
+        return f"{_r(100 * x['yes'] / x['known'])}%" if x.get("known") else "-"
+
+    langs = ", ".join(LANG.get(w, w) for w in OWN_LANGS[:-1]) + f" and {LANG.get(OWN_LANGS[-1])}"
+    return (
+        f"Accounts in a bot group made {pct(st)} of the dated stripped-tag removals "
+        f"({_n(st['yes'])} of {_n(st['known'])} whose account could be read) and {pct(other)} of "
+        f"the other dated removals ({_n(other['yes'])} of {_n(other['known'])}); in {langs} "
+        f"Wikipedia, where stripped tags are most of the removals, {pct(own)} of the stripped "
+        f"tags ({_n(own['yes'])} of {_n(own['known'])}). The mark (`removed_by_bot`) is the "
+        f"account's bot group when the groups were read ({b['lists_read']}), not at the time of "
+        f"the edit; {_n(b['unknown'])} removals are `unknown` (the account is hidden, or the edit "
+        "cannot be read)."
     )
 
 
@@ -546,6 +615,7 @@ Gone article links by edition (editions with at least 30; shares beside counts):
 {removal_table(f)}
 
 A stripped tag is the commonest removal in most editions. {release.STRIPPED} {bot_text(f)}
+{bot_mark_text(f)}
 
 **Time to removal.** Links that reach a monthly snapshot live longer, by selection: a median of
 {f["time_to_removal"].get("snapshot_links_all", {}).get("median", "-")} days from adding to
@@ -574,8 +644,10 @@ Rows left out of the listing tables in this version:
 |---|---|
 {hid_rows}
 
-No request ever asked for a user field; the history read edit summaries of removing edits
-only, in memory, for a yes or no on reverts.
+The history read two things about removing edits only, each asked for by revision id and read
+in memory: the edit's summary, for a yes or no on reverts, and the edit's user, matched against
+the edition's and the global bot lists, for a yes, no or unknown on bots (`removed_by_bot`).
+Only those answers are kept, never a summary or an account.
 
 ## How good the removal types are
 

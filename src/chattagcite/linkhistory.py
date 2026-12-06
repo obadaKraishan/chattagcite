@@ -95,9 +95,10 @@ class Summaries:
 
     The one exception to "never ask for an edit summary": for removing revisions only, the
     summary is requested with the edit tags, read in memory against English revert words and
-    the edition's own undo and rollback summaries, and only the answer (yes or no) is kept. No
-    user field is requested. The editions' summary phrases come from their interface messages
-    (one call per edition, kept in ``cache``).
+    the edition's own undo and rollback summaries, and only the answer (yes or no) is kept. This
+    request asks for no user field (the bot mark's own request does: ``botmark``). The editions'
+    summary phrases come from their interface messages (one call per edition, kept in
+    ``cache``).
     """
 
     def __init__(self, cache: Path | None = None) -> None:

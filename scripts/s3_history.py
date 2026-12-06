@@ -16,7 +16,8 @@ the results file, which is also the progress file: a stopped run resumes at the 
 exits 3 when the budget stopped it, 4 when the source did, 5 after 20 errors in a row). Every
 request goes through the shared lock (0.35 s between any two, ``maxlag=5``), sleeps through the
 Monday window, and counts against the session's budget of Action API calls. Page text is read in
-memory and never written; no request asks for a user or an edit summary.
+memory and never written; no request here asks for a user, and the only edit summaries asked for
+are removing revisions', read in memory for a yes or no (``linkhistory.Summaries``).
 """
 
 from __future__ import annotations

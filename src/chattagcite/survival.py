@@ -41,7 +41,7 @@ def removed_within(rows: Iterable[tuple[float, bool]], horizons: Iterable[float]
             if at_risk and deaths:
                 surv *= 1 - deaths / at_risk
             at_risk -= gone
-        shares[f"{h:g}"] = round(1 - surv, 4) if n else None
+        shares[f"{h:g}"] = 1 - surv if n else None  # unrounded: a reader rounds once
     out["removed_within_days"] = shares
     return out
 
@@ -59,6 +59,6 @@ def type_shares_within(
         out[f"{h:g}"] = {
             "removed": len(within),
             kind: n,
-            "share": round(n / len(within), 4) if within else None,
+            "share": n / len(within) if within else None,
         }
     return out
