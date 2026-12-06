@@ -18,3 +18,18 @@ def test_ties_count_removals_first_and_negative_times_fail() -> None:
     assert removed_within([], [1])["removed_within_days"] == {"1": None}
     with pytest.raises(ValueError):
         removed_within([(-1.0, True)], [1])
+
+
+def test_type_shares_within() -> None:
+    from chattagcite.survival import type_shares_within
+
+    rows = [
+        (0.2, "tag_stripped"),
+        (0.5, "revert"),
+        (3.0, "tag_stripped"),
+        (20.0, "citation_removed"),
+    ]
+    got = type_shares_within(rows, [1, 7, 30], "tag_stripped")
+    assert got["1"] == {"removed": 2, "tag_stripped": 1, "share": 0.5}
+    assert got["7"]["share"] == round(2 / 3, 4) and got["30"]["removed"] == 4
+    assert type_shares_within([], [1], "tag_stripped")["1"]["share"] is None

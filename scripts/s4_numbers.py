@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from chattagcite.survival import removed_within
+from chattagcite.survival import removed_within, type_shares_within
 from chattagcite.tables import read
 
 TABLES = Path("data/interim/tables")
@@ -50,6 +50,7 @@ def english_time_to_removal() -> dict:
         if r["wiki"] == "enwiki" and r["namespace"] == 0
     }
     rows: list[tuple[float, bool]] = []
+    typed: list[tuple[float, str]] = []  # (days, removal type) of each removal followed
     c: Counter = Counter()
     for r in filt:
         t0 = r["timestamp"]
@@ -68,6 +69,7 @@ def english_time_to_removal() -> dict:
                     c["reached_removed_before_this_addition"] += 1
                     continue
                 rows.append((d, True))
+                typed.append((d, lk["removal_type"] or "unknown"))
                 c["reached_removed"] += 1
             else:
                 last = datetime.combine(lk["last_seen"], datetime.min.time(), timezone.utc)
@@ -80,6 +82,7 @@ def english_time_to_removal() -> dict:
             continue
         if st == "found":
             rows.append((days(t0, r["removed_at"]), True))
+            typed.append((days(t0, r["removed_at"]), r["removal_type"] or "unknown"))
             c["no_snapshot_removed"] += 1
         elif st in ("still_in_source", "no_revision_after"):
             rows.append((days(t0, HISTORY_READ), False))
@@ -97,6 +100,8 @@ def english_time_to_removal() -> dict:
         "article_link_rows": len(filt),
         "followed": dict(c),
         "kaplan_meier": km,
+        "tag_stripped_among_removed_within": type_shares_within(typed, [1, 7, 30], "tag_stripped"),
+        "types_removed_within_30_days": dict(Counter(t for d, t in typed if d <= 30).most_common()),
         "never_reached_a_snapshot_removed": len(never),
         "never_reached_a_snapshot_median_days": round(statistics.median(never), 3),
         "never_reached_a_snapshot_median_hours": round(statistics.median(never) * 24, 1),

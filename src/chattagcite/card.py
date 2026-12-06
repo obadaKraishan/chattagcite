@@ -319,6 +319,26 @@ def fresh_text(f: dict[str, Any]) -> str:
     )
 
 
+def removed_means(km: dict[str, Any]) -> str:
+    """What "removed" covers in the time to removal, with the stripped tags' share."""
+    st = km.get("tag_stripped_among_removed_within")
+    types = km.get("types_removed_within_30_days") or {}
+    if not st:
+        return ""
+    total30 = sum(types.values())
+    reverts = types.get("revert", 0)
+    return (
+        "Here a link is removed when the tagged link left the page: with its citation, or with "
+        "only its tag stripped (on English Wikipedia, PrimeBOT's approved monthly run strips "
+        "every `utm_` parameter). Stripped tags are "
+        f"{_r(100 * st['1']['share'])}% of the links removed within a day "
+        f"({_n(st['1']['tag_stripped'])} of {_n(st['1']['removed'])}), "
+        f"{_r(100 * st['7']['share'])}% within a week and {_r(100 * st['30']['share'])}% within "
+        "30 days; the rest left with their citation, most of them in reverts "
+        f"({_r(100 * reverts / total30) if total30 else 0}% of the links removed within 30 days)."
+    )
+
+
 def bot_text(f: dict[str, Any]) -> str:
     b = f.get("bot_pages")
     if not b:
@@ -527,7 +547,7 @@ English edit filter 1346 saw added, whether or not it reached a snapshot
 censored at the last day they were seen), **{_r(100 * kmd.get("1", 0))}% were removed within a
 day, {_r(100 * kmd.get("7", 0))}% within a week and {_r(100 * kmd.get("30", 0))}% within 30
 days**. Of the links that never reached a snapshot, half were gone within
-{km.get("never_reached_a_snapshot_median_hours", "-")} hours.
+{km.get("never_reached_a_snapshot_median_hours", "-")} hours. {removed_means(km)}
 
 ## What is counted and never listed
 

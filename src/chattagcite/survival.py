@@ -44,3 +44,21 @@ def removed_within(rows: Iterable[tuple[float, bool]], horizons: Iterable[float]
         shares[f"{h:g}"] = round(1 - surv, 4) if n else None
     out["removed_within_days"] = shares
     return out
+
+
+def type_shares_within(
+    removals: Iterable[tuple[float, str]], horizons: Iterable[float], kind: str
+) -> dict[str, dict[str, Any]]:
+    """Among the links removed within each horizon (days), how many were removed as ``kind``
+    (for example ``tag_stripped``), and their share."""
+    data = [(float(d), t) for d, t in removals]
+    out: dict[str, dict[str, Any]] = {}
+    for h in sorted(float(x) for x in horizons):
+        within = [t for d, t in data if d <= h]
+        n = sum(t == kind for t in within)
+        out[f"{h:g}"] = {
+            "removed": len(within),
+            kind: n,
+            "share": round(n / len(within), 4) if within else None,
+        }
+    return out
