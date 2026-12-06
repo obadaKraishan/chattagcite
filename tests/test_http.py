@@ -392,3 +392,15 @@ def test_usage_totals_read_only_new_lines(tmp_path) -> None:
     assert log.totals() == (3, 15)
     (tmp_path / "log.csv").write_text("time,method,host,path,status,bytes,kind\n")
     assert log.totals() == (0, 0)  # a file that shrank is read again
+
+
+def test_stream_sends_extra_headers_but_keeps_its_user_agent(tmp_path: Path) -> None:
+    c, op = client(tmp_path, [FakeResp(200, b"data")])
+    hdr = {"Last-Event-ID": '[{"topic":"t","partition":0,"timestamp":1}]', "User-Agent": "x"}
+    with c.stream("https://stream.wikimedia.org/v2/stream/x", headers=hdr) as src:
+        assert src.read() == b"data"
+    (req,) = op.requests
+    assert req.get_header("Last-event-id") == hdr["Last-Event-ID"]
+    assert req.get_header("User-agent") == http.user_agent()
+    (row,) = rows(tmp_path)
+    assert row["kind"] == "stream" and row["bytes"] == "4"

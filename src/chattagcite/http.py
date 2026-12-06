@@ -396,8 +396,10 @@ class Client:
 
     # -- requests -------------------------------------------------------------------------
 
-    def _request(self, url: str, method: str, encoding: str) -> urllib.request.Request:
-        headers = {"User-Agent": user_agent(), "Accept-Encoding": encoding}
+    def _request(
+        self, url: str, method: str, encoding: str, extra: dict[str, str] | None = None
+    ) -> urllib.request.Request:
+        headers = {**(extra or {}), "User-Agent": user_agent(), "Accept-Encoding": encoding}
         return urllib.request.Request(url, method=method, headers=headers)
 
     def _quiet(self, kind: str) -> None:
@@ -532,8 +534,13 @@ class Client:
         return int(length) if length is not None else None
 
     @contextlib.contextmanager
-    def stream(self, url: str, expected_size: int | None = None) -> Iterator[IO[bytes]]:
+    def stream(
+        self, url: str, expected_size: int | None = None, headers: dict[str, str] | None = None
+    ) -> Iterator[IO[bytes]]:
         """Open ``url`` for streaming, as a file-like object counting its bytes.
+
+        ``headers`` adds request headers (such as EventStreams' ``Last-Event-ID``); the
+        User-Agent and Accept-Encoding are always the client's own.
 
         The bytes count against the session budget while they arrive; the request is logged
         when the stream closes. A download from dumps.wikimedia.org holds one of the dump slots
@@ -561,7 +568,7 @@ class Client:
                 start = self._wait_turn(fh)
                 when = self.clock()
                 try:
-                    resp = self.opener(self._request(url, "GET", "identity"), self.timeout)
+                    resp = self.opener(self._request(url, "GET", "identity", headers), self.timeout)
                     status = resp.status
                 except urllib.error.HTTPError as exc:
                     self.log.append(when, "GET", url, exc.code, 0)
