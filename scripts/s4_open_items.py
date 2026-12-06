@@ -40,8 +40,8 @@ def _s3_scan_module():
 
 
 def scan(extra: list[str]) -> dict:
-    """R128's scan with its current rules (redacted and titled URLs apart), plus the stream
-    pilot, the bundles' zip members and the hand-check workbook's text."""
+    """The earlier scan with its current rules (redacted and titled URLs apart), plus the
+    stream pilot, the bundles' zip members and the hand-check workbook's text."""
     mod = _s3_scan_module()
     mod.OUT = OUT  # write beside this session's results, not over the last session's
     unknown: Counter = Counter()

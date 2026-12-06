@@ -26,7 +26,7 @@ from pathlib import Path
 
 from chattagcite import handcheck
 
-#: Chosen and committed before the draw (P129 step 4).
+#: Chosen and committed before the draw.
 SEED = 202612051
 #: About 15 section_removed, 15 citation_removed and 10 of the other four types; about 15 of the
 #: 40 from the English filter route's links that no snapshot holds (it has no article_deleted).
