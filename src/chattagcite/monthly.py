@@ -25,10 +25,11 @@ Every request goes through the project's client (shared lock, pacing, the Monday
 usage log); the dump downloads hold at most two connections. Pages already answered are not
 asked again (``linkhistory.page_needs_work``, ``pageviews.series_done``).
 
-**Caps** (proposed from the backfill and the history of December 2026): dumps 22 GB for the
-``externallinks`` run (18.75 GB measured) and 8 GB for English ``change_tag`` (6.6 GB); Action
-API 25,000 calls (page lookups, the filter's compares, the history, the rules); Analytics 18,000
-calls (one per article, about 16,300). A step over its cap stops the run cleanly: it exits
+**Caps** (set on 6 Dec 2026 from January's expected load, each with at least a 20% margin):
+dumps 25 GB for the ``externallinks`` run (18.75 GB in December, about 18.95 GB expected) and
+9 GB for English ``change_tag`` (6.6 GB, about 6.7 GB expected); Action API 25,000 calls (page
+lookups, the filter's compares, the history, the bot marks, the rules: about 6,200 expected);
+Analytics 24,000 calls (one per article: about 17,250 expected). A step over its cap stops the run cleanly: it exits
 non-zero, so the next night goes on with it. ``CHATTAGCITE_DUMPS_GB``,
 ``CHATTAGCITE_CHANGE_TAG_GB``, ``CHATTAGCITE_ACTION_CALLS`` and ``CHATTAGCITE_ANALYTICS_CALLS``
 set other caps (a rehearsal's lower ones); ``CHATTAGCITE_VIEWS_END`` (YYYYMMDD, a rehearsal)
@@ -60,10 +61,10 @@ from chattagcite.http import exit_cleanly_on_term
 
 PY = sys.executable
 TAG_ID_1346 = 713  # English filter 1346's edit tag (``change_tag_def``)
-DUMPS_GB = 22.0
-CHANGE_TAG_GB = 8.0
+DUMPS_GB = 25.0
+CHANGE_TAG_GB = 9.0
 ACTION_CALLS = 25_000
-ANALYTICS_CALLS = 18_000
+ANALYTICS_CALLS = 24_000
 LATE_DAY = 12
 STATE_DIR = Path("data/interim/monthly")
 EDITIONS = "data/interim/s1/editions.csv"
