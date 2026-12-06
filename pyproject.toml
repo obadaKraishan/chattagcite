@@ -78,8 +78,14 @@ show_missing = true
 
 [dependency-groups]
 dev = [
+    "matplotlib>=3.8 ; python_full_version >= '3.11'",
     "openpyxl>=3.1",
     "pytest>=8",
     "pytest-cov>=5",
     "ruff>=0.6",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# The field list, the codebook, the removal types and the card are text, a sentence a line.
+"src/chattagcite/release.py" = ["E501"]
+"src/chattagcite/card.py" = ["E501"]

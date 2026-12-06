@@ -10,6 +10,8 @@ docs/roadmap.md
 data/raw
 data/raw/
 data/interim/
+# Release packs (built locally, uploaded from here, never committed)
+data/release/
 # The request lock of the HTTP client (it paces requests across processes)
 data/.request.lock
 # The usage log: every request with its path and query string, which can hold page ids of user
