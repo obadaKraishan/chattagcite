@@ -57,6 +57,10 @@ AddStatus = Literal[
 RemoveStatus = Literal[
     "found", "still_in_source", "no_revision_after", "hidden_text", "page_missing", "skipped"
 ]
+#: Whether the removing edit's account was in a bot group (the edition's or the global one) when
+#: the groups were read: yes, no, or unknown (a hidden user, a revision that cannot be read).
+#: Only the answer is kept, never the account.
+BotMark = Literal["yes", "no", "unknown"]
 WRAPPERS = frozenset({"none", "archive", "amp", "redirect"})
 
 
@@ -146,6 +150,7 @@ class Link(_NoUserPage):
     removed_rev_id: int | None = Field(default=None, gt=0)
     removed_at: datetime | None = None
     removal_type: RemovalType | None = None
+    removed_by_bot: BotMark | None = None
     views_while_present: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
@@ -167,6 +172,8 @@ class Link(_NoUserPage):
             raise ValueError("removed_at is before added_at")
         if self.removed_rev_id is not None and self.removal_type is None:
             raise ValueError("a found removal has a type")
+        if self.removed_by_bot is not None and self.removed_rev_id is None:
+            raise ValueError("removed_by_bot needs a removing revision")
         return self
 
 
@@ -217,6 +224,7 @@ class EnwikiFilterAddition(_NoUserPage):
     removed_rev_id: int | None = Field(default=None, gt=0)
     removed_at: datetime | None = None
     removal_type: RemovalType | None = None
+    removed_by_bot: BotMark | None = None
 
     @model_validator(mode="after")
     def _values(self) -> EnwikiFilterAddition:
@@ -227,6 +235,8 @@ class EnwikiFilterAddition(_NoUserPage):
             raise ValueError("a revision on a user page keeps no revision id")
         if (self.removed_rev_id is None) != (self.removed_at is None):
             raise ValueError("removed_rev_id and removed_at go together")
+        if self.removed_by_bot is not None and self.removed_rev_id is None:
+            raise ValueError("removed_by_bot needs a removing revision")
         return self
 
 

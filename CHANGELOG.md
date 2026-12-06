@@ -6,6 +6,28 @@ All notable changes to ChatTagCite are listed here. The format follows
 
 ## [Unreleased]
 
+### Added (for 0.1.1)
+- `removed_by_bot` (yes, no or unknown) beside each dated removal, in the internal tables and in
+  the public `links`, `enwiki_filter_additions` and start-here files, with `fields.csv`, the
+  codebook and the card's shares (`botmark.py`). The removing edit's user is asked for by
+  revision id, read in memory, matched against the edition's and the global bot groups, and
+  dropped; only the answer is kept. Membership is the bot group when the groups were read, not
+  at the time of the edit. The monthly job marks each month's new removals the same way, after
+  the history, with the groups read again.
+- Each month's run keeps each cap's use against the cap (the month and its busiest night)
+  beside the pack, for its draft pull request, so a cap is raised before it binds.
+
+### Changed (for 0.1.1)
+- The card, the method and the schema say what is read about removing edits: the summary (a
+  yes or no on reverts) and, from 0.1.1, the user (a yes, no or unknown on bots), each asked for
+  by revision id and read in memory only.
+- With the bot marks, the bot-page sentence no longer says the removals cannot be told apart:
+  it points to the count that follows; the CSV note says `removed_by_bot` is written as words.
+- The weighted figure of the fresh check says that about half of its weight rests on three
+  labelled rows.
+- The time-to-removal shares are kept unrounded in `numbers.json`, so each percent on the card is
+  rounded once (the 30-day share is 0.52505, still 53%).
+
 ### Added
 - The monthly job ends at once when this month's run is already on the Hub
   (`python -m chattagcite.monthly delivered`, from `data/release/deliveries.jsonl`): December's

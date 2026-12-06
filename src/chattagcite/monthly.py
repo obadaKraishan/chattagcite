@@ -18,9 +18,11 @@ edition of the last snapshot has its ``externallinks`` job of that run done, and
 ``page`` and ``change_tag`` jobs, by the dumps' ``index.json`` (one file, fetched by the job
 script). Until then the job says "not ready"; from the 12th on it says so as a notice.
 
-**What.** The steps below run in order, each as its own process from the repository, with the
-month's caps; each step's end is written to ``data/interim/monthly/<run>/state.json``, so a run
-that stopped (a cap, the network, the computer asleep) goes on at that step the next night.
+**What.** The steps below run in order (the bot marks of the month's new removals right after
+the history, with the bot groups read again that month), each as its own process from the
+repository, with the month's caps; each step's end is written to
+``data/interim/monthly/<run>/state.json``, so a run that stopped (a cap, the network, the
+computer asleep) goes on at that step the next night.
 Every request goes through the project's client (shared lock, pacing, the Monday window, the
 usage log); the dump downloads hold at most two connections. Pages already answered are not
 asked again (``linkhistory.page_needs_work``, ``pageviews.series_done``).
@@ -28,7 +30,8 @@ asked again (``linkhistory.page_needs_work``, ``pageviews.series_done``).
 **Caps** (set on 6 Dec 2026 from January's expected load, each with at least a 20% margin):
 dumps 25 GB for the ``externallinks`` run (18.75 GB in December, about 18.95 GB expected) and
 9 GB for English ``change_tag`` (6.6 GB, about 6.7 GB expected); Action API 25,000 calls (page
-lookups, the filter's compares, the history, the rules: about 6,100 expected); Analytics 24,000
+lookups, the filter's compares, the history, the bot marks, the rules: about 10,000 to 15,000
+expected, the history's 2,000 pages at 4.2 to 6.8 calls each); Analytics 24,000
 calls (one per article: about 17,250 expected). A step over its cap stops the run cleanly: it
 exits non-zero, so the next night goes on with it. ``CHATTAGCITE_DUMPS_GB``,
 ``CHATTAGCITE_CHANGE_TAG_GB``, ``CHATTAGCITE_ACTION_CALLS`` and ``CHATTAGCITE_ANALYTICS_CALLS``
@@ -47,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import json
 import os
 import signal
@@ -234,6 +238,19 @@ def steps(
         Step("tables (snapshot)", tables, "no request"),
         Step("history plan", (*h, "plan"), "no request"),
         Step("history", (*h, "run"), f"{c.action_calls:,} Action calls in all", act),
+        Step(
+            "bot marks",
+            (
+                *m,
+                "chattagcite.botmark",
+                "run",
+                "--since",
+                since,
+                "--max-action-calls",
+                str(c.action_calls),
+            ),
+            "the month's Action calls (the bot groups read again)",
+        ),
         Step("tables (history)", tables, "no request"),
         Step("views plan", (*v, "plan", "--end", yesterday), "no request"),
         Step("views", (*v, "run"), f"{c.analytics_calls:,} Analytics calls", ana),
@@ -352,6 +369,48 @@ def record_delivery(
     return entry
 
 
+def usage_against_caps(
+    starts: list[str], caps: Caps, log: Path = Path("data/usage_log.csv"), until: str = ""
+) -> dict[str, Any]:
+    """Each cap's use, from the usage log: the month's run in all (from its first start) and its
+    busiest night (each night's caps count from that night's start). The draft pull request
+    gives them, so a session raises a cap before it binds: the Analytics calls grow with the
+    links still present, the dumps with the wikis."""
+    starts = sorted(starts)
+    nights: list[dict[str, float]] = [
+        {"externallinks_gb": 0.0, "change_tag_gb": 0.0, "action_calls": 0, "analytics_calls": 0}
+        for _ in starts
+    ]
+    if starts and log.exists():
+        with log.open(newline="", encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                t = r["time"]
+                if t < starts[0] or (until and t >= until):
+                    continue
+                n = nights[max(i for i, s in enumerate(starts) if s <= t)]
+                if r["kind"] == "action":
+                    n["action_calls"] += 1
+                elif r["kind"] == "analytics":
+                    n["analytics_calls"] += 1
+                elif r["kind"] == "dumps" and "-externallinks.sql" in r["path"]:
+                    n["externallinks_gb"] += int(r["bytes"] or 0) / 1e9
+                elif r["kind"] == "dumps" and "-change_tag.sql" in r["path"]:
+                    n["change_tag_gb"] += int(r["bytes"] or 0) / 1e9
+    limit = {
+        "externallinks_gb": caps.dumps_gb,
+        "change_tag_gb": caps.change_tag_gb,
+        "action_calls": caps.action_calls,
+        "analytics_calls": caps.analytics_calls,
+    }
+    out: dict[str, Any] = {"nights": len(starts), "first_start": starts[0] if starts else ""}
+    for key, cap in limit.items():
+        total = sum(n[key] for n in nights)
+        busiest = max((n[key] for n in nights), default=0)
+        out[key] = {"used": round(total, 3), "busiest_night": round(busiest, 3), "cap": cap,
+                    "busiest_night_share": round(busiest / cap, 3) if cap else None}  # fmt: skip
+    return out
+
+
 INDEX_URL = "https://dumps.wikimedia.org/index.json"
 
 
@@ -448,8 +507,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not rd.ready:
         return 1
+    state.setdefault("starts", []).append(args.since)  # each night's caps count from its start
+    save_state(state)
     code, stopped = run_steps(todo, state, log=sys.stdout)
     print(json.dumps({"run": rd.run, "done": state["done"], "stopped_at": stopped}), flush=True)
+    if code == 0:
+        usage = usage_against_caps(state["starts"], caps_from())
+        out = Path("data/release") / f"{args.version}.usage.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(usage, indent=1) + "\n", encoding="utf-8")
+        print(json.dumps({"caps": usage}), flush=True)
     return code
 
 

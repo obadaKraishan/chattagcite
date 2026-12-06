@@ -32,6 +32,7 @@ NAMES_FILE = Path("data/interim/siteinfo/user_namespaces.json")
 HISTORY_FILE = Path("data/interim/history/results.jsonl")
 VIEWS_FILE = Path("data/interim/pageviews/series.jsonl")
 RULES_FILE = Path("data/interim/s3/edition_rules.jsonl")
+MARKS_FILE = Path("data/interim/history/bot_marks.jsonl")
 #: The tables whose ``url`` is a tagged link (checked for user pages).
 LINK_TABLES = frozenset({"link_snapshots", "links", "enwiki_filter_additions"})
 
@@ -580,11 +581,19 @@ def views_between(series: dict[str, int], start: date, stop: date) -> int:
     return sum(v for d, v in series.items() if lo <= d < hi)
 
 
+def read_bot_marks(path: Path) -> dict[tuple[str, int], str]:
+    """Each removing revision's bot mark, by (wiki, revision id): yes, no or unknown."""
+    if not path.exists():
+        return {}
+    return {(e["wiki"], int(e["rev"])): e["removed_by_bot"] for e in read_manifest(path)}
+
+
 def add_history(
     links: list[dict[str, Any]],
     history: dict[str, dict[str, Any]],
     views: Views | None = None,
     last_day: date | None = None,
+    marks: dict[tuple[str, int], str] | None = None,
 ) -> list[dict[str, Any]]:
     """Fill each article link's revisions, removal type and readers while present.
 
@@ -607,6 +616,8 @@ def add_history(
             link["removed_rev_id"] = h["removed_rev"]
             link["removed_at"] = _utc(h["removed_at"])
             link["removal_type"] = h["removal_type"] or "unknown"
+            if h["removed_rev"]:
+                link["removed_by_bot"] = (marks or {}).get((link["wiki"], h["removed_rev"]))
         series = (views or {}).get((link["wiki"], link["page_id"]))
         if series is None or link["added_at"] is None or last_day is None:
             continue
@@ -625,6 +636,7 @@ def add_filter_history(
     additions: list[dict[str, Any]],
     links: list[dict[str, Any]],
     history: dict[str, dict[str, Any]],
+    marks: dict[tuple[str, int], str] | None = None,
 ) -> list[dict[str, Any]]:
     """Whether a snapshot holds each English filter-route link, and, for an article link that
     none holds, its removal."""
@@ -644,6 +656,8 @@ def add_filter_history(
         a["removed_rev_id"] = h["removed_rev"]
         a["removed_at"] = _utc(h["removed_at"])
         a["removal_type"] = h["removal_type"] or None
+        if h["removed_rev"]:
+            a["removed_by_bot"] = (marks or {}).get(("enwiki", h["removed_rev"]))
     return additions
 
 
@@ -672,6 +686,7 @@ def build_all(
     history_file: Path | None = None,
     views_file: Path | None = None,
     rules_file: Path | None = None,
+    marks_file: Path | None = None,
 ) -> dict[str, int]:
     snapshots = build_snapshots(raw)
     rows = raw_rows(raw, snapshots)
@@ -680,7 +695,8 @@ def build_all(
     link_snapshots = build_link_snapshots(rows, pages, names)
     history = read_history(history_file) if history_file else {}
     views, last_day = read_views(views_file) if views_file else ({}, None)
-    links = add_history(build_links(link_snapshots, snapshots), history, views, last_day)
+    marks = read_bot_marks(marks_file) if marks_file else {}
+    links = add_history(build_links(link_snapshots, snapshots), history, views, last_day, marks)
     tables: dict[str, list[dict[str, Any]]] = {
         "snapshots": snapshots,
         "link_snapshots": link_snapshots,
@@ -709,6 +725,7 @@ def build_all(
             ),
             links,
             history,
+            marks,
         )
     sizes = {}
     for name, rows_ in tables.items():
@@ -729,6 +746,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--history", default=str(HISTORY_FILE))
     b.add_argument("--views", default=str(VIEWS_FILE))
     b.add_argument("--rules", default=str(RULES_FILE))
+    b.add_argument("--marks", default=str(MARKS_FILE))
     v = sub.add_parser("validate")
     v.add_argument("folder")
     args = ap.parse_args(argv)
@@ -742,6 +760,7 @@ def main(argv: list[str] | None = None) -> int:
             history_file=Path(args.history),
             views_file=Path(args.views),
             rules_file=Path(args.rules),
+            marks_file=Path(args.marks),
         )
         print(json.dumps(sizes))
     else:

@@ -218,8 +218,8 @@ taken, in this order:
 
 **One narrow exception for summaries.** Edit summaries are otherwise never requested. For a
 removing revision only, and only when its type would come from the texts (rules 4 to 6), its
-summary is requested together with its edit tags (`rvprop=ids|tags|comment`, never a user
-field), read in memory for an undo or a revert, and dropped: only the answer, yes or no, is
+summary is requested together with its edit tags (`rvprop=ids|tags|comment`), read in memory
+for an undo or a revert, and dropped: only the answer, yes or no, is
 kept, and the summary is never stored, logged or printed. It counts as a revert when it holds
 English revert words (reverted, rv, undid, restored, rollback and their forms; previous
 revision, previous version, prev rev) or the
@@ -227,6 +227,20 @@ edition's own undo or rollback summary, taken from its interface messages (`undo
 `revertpage` and their variants, in the edition's language): every literal part of a message,
 in order, as the undo or rollback button writes it ("Undid revision ... by ..."), so a single
 common word of a message is not enough. A removal whose summary says so is a `revert`.
+
+**The bot mark (`removed_by_bot`, from 0.1.1).** For every dated removal, the removing edit's
+user is asked for by its revision id (`prop=revisions&revids=…&rvprop=ids|user`, 50 revisions a
+call, one edition at a time), read in memory only, matched against the edition's bot group
+(`list=allusers&augroup=bot`) and the global bot group (`list=globalallusers&agugroup=global-bot`
+on Meta), and dropped: only `yes`, `no` or `unknown` is kept, beside the revision id. No request
+names a user or a user id, and nothing else about a user is written, logged or printed. A user
+hidden by revision deletion, or an edit that cannot be read (deleted, or on a deleted page), is
+`unknown`; an IP address or a temporary account is `no`. Membership is the bot group when the
+groups were read (each mark keeps that day; the past removals' on 6 December 2026, each month's
+new ones that month), not at the time of the edit: an account flagged since counts as a bot, one
+whose flag was removed does not. The stream job's mark (`by_bot`, §7c) is the edit's own flag
+at the time of the edit. The bot lists are kept (bot accounts are software, not people), and
+the bot accounts with the most removals of a type only as counts.
 
 **The hand check is blind.** The author, as the one coder, labels about 100 removals, drawn by
 the rules' type from
@@ -310,8 +324,10 @@ a session checks them.
 
 ## 7d. Privacy
 
-No table holds a person. No request asks for a user field, and none asks for an edit summary
-except a removing revision's, read in memory for a yes or no (§7a). A user page's title is a
+No table holds a person. Two things are read about removing edits only, each asked for by
+revision id and read in memory (§7a): the edit's summary, for a yes or no on reverts, and the
+edit's user, matched against the bot lists, for a yes, no or unknown on bots. Only those answers
+are kept; no other request asks for a user field or an edit summary. A user page's title is a
 username, so a link on a user page is
 counted, never listed, and so is a link whose target is a user page, since its URL holds a
 username; the names of the user namespaces come from each wiki's `siteinfo`, in every language,
