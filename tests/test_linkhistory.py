@@ -275,6 +275,7 @@ def test_removing_edit_summaries_give_reverts_and_are_not_kept(tmp_path) -> None
     for summary, expect, flag in (
         ("rv unsourced", "revert", True),
         ("Zundid edit 1021 by Someone", "revert", True),
+        ("Zundid edit, then a copyedit", "citation_removed", False),
         ("copyedit", "citation_removed", False),
         (None, "citation_removed", None),
     ):
@@ -286,7 +287,7 @@ def test_removing_edit_summaries_give_reverts_and_are_not_kept(tmp_path) -> None
         assert all("user" not in c.get("rvprop", "") for c in wiki.calls)
         if summary:
             assert summary not in json.dumps(res.as_dict())
-    assert json.loads(cache.read_text()) == {"xx": ["Zundid edit"]}  # phrases, not summaries
+    assert json.loads(cache.read_text()) == {"xx": [["Zundid edit", "by"]]}  # not summaries
     # a link still present asks for no summary
     wiki = FakeWiki(page_texts(30, add=17))
     linkhistory.run_page(wiki, "xx", 5, [task()], linkhistory.Summaries())
@@ -299,7 +300,7 @@ def test_revert_words_and_message_phrases() -> None:
     assert history.summary_says_revert("Restored the lead") is True
     assert history.summary_says_revert("Rolled back") is True
     assert history.summary_says_revert("removed dead link; driver update") is False
-    assert history.summary_says_revert("copyedit", ["vorige versie"]) is False
+    assert history.summary_says_revert("copyedit", [["vorige", "versie"]]) is False
     for yes in (
         "Replaced the lead with prev rev",
         "back to previous revision",
@@ -310,10 +311,17 @@ def test_revert_words_and_message_phrases() -> None:
         assert history.summary_says_revert(yes) is True, yes
     for no in ("previously reviewed", "previous reviewer's comments", "prevent vandalism"):
         assert history.summary_says_revert(no) is False, no
-    assert history.message_phrase("$1 $2") is None
-    assert history.message_phrase("{{GENDER:$2|Undid}} revision $1 by [[User:$2|$2]]") == (
-        "revision"
-    )
+    # an edition's message: every literal part, in order (one common word is not enough)
+    parts = history.message_parts("Отмена {{GENDER:$2|правки}} $1, сделанной [[User:$2|$2]]")
+    assert parts == ["Отмена", "сделанной"]
+    assert history.summary_says_revert("Отмена правки 123, сделанной кем-то", [parts]) is True
+    assert history.summary_says_revert("мелкие правки", [parts, ["правки"]][:1]) is False
+    assert history.summary_says_revert("сделанной отмена", [parts]) is False  # wrong order
+    assert history.message_parts("$1 $2") == []
+    assert history.message_parts("Undid revision [[Special:Diff/$1|$1]] by [[User:$2|$2]]") == [
+        "Undid revision",
+        "by",
+    ]
 
 
 def test_removals_are_typed_again_from_their_texts() -> None:

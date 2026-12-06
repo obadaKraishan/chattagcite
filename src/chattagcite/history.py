@@ -178,20 +178,33 @@ REVERT_MESSAGES = (
 )
 
 
-def message_phrase(text: str) -> str | None:
-    """The longest literal phrase of an interface message: its placeholders, links and
-    templates cut out (``Undid revision`` of "Undid revision $1 by [[...]]"); None when no
-    phrase of 6 characters or more is left."""
+def message_parts(text: str) -> list[str]:
+    """The literal parts of an interface message, in order: its placeholders, links and
+    templates cut out ("Undid revision", "by" of "Undid revision $1 by [[...]]"). Parts that
+    are only punctuation or a single character are dropped."""
     for _ in range(3):
         text = re.sub(r"\{\{[^{}]*\}\}", "\x00", text)
     text = re.sub(r"\[\[[^\]]*\]\]|\$\d+", "\x00", text)
-    parts = [x.strip(" ()[]:;,.-\u2013\u2014") for x in text.split("\x00")]
-    best = max(parts, key=len, default="")
-    return best if len(best) >= 6 else None
+    parts = [
+        x.strip(" ()[]:;,.-\u2013\u2014\uff08\uff09\uff0c\u3001\u3002") for x in text.split("\x00")
+    ]
+    return [x for x in parts if len(x) >= 2]
 
 
-def summary_says_revert(summary: str | None, phrases: Iterable[str] = ()) -> bool | None:
-    """Whether an edit summary marks the edit as an undo or a revert (None when hidden).
+def _parts_in_order(summary: str, parts: list[str]) -> bool:
+    pos = 0
+    for part in parts:
+        i = summary.find(part.casefold(), pos)
+        if i < 0:
+            return False
+        pos = i + len(part)
+    return True
+
+
+def summary_says_revert(summary: str | None, messages: Iterable[list[str]] = ()) -> bool | None:
+    """Whether an edit summary marks the edit as an undo or a revert (None when hidden): it
+    holds an English revert word, or every literal part of one of the edition's undo or
+    rollback messages, in order (as the undo button writes it).
 
     The summary is read here and nothing of it is returned but the answer."""
     if summary is None:
@@ -199,7 +212,7 @@ def summary_says_revert(summary: str | None, phrases: Iterable[str] = ()) -> boo
     if REVERT_WORDS.search(summary):
         return True
     low = summary.casefold()
-    return any(ph.casefold() in low for ph in phrases)
+    return any(parts and _parts_in_order(low, parts) for parts in messages)
 
 
 #: A redirect in any language: ``#`` and the magic word, then a link (``#REDIRECT [[X]]``,

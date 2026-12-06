@@ -41,7 +41,7 @@ RESULTS = OUT / "results.jsonl"
 EDITIONS = Path("data/interim/s1/editions.csv")
 LOG = Path("data/usage_log.csv")
 #: The editions' undo and rollback summary phrases (from their interface messages).
-PHRASES = Path("data/interim/siteinfo/revert_phrases.json")
+PHRASES = Path("data/interim/siteinfo/revert_messages.json")
 #: The session's start: its Action API budget counts from here.
 SINCE = "2026-12-05T13:00:00Z"
 BUDGET = 150_000
@@ -369,7 +369,11 @@ def retype_v3(until: str) -> dict:
         for line in latest.values()
         if line.get("at", "") < until
         and any(
-            r["remove_status"] == "found" and r["removal_type"] in linkhistory.TEXT_TYPES
+            r["remove_status"] == "found"
+            and (
+                r["removal_type"] in linkhistory.TEXT_TYPES
+                or (r["removal_type"] == "revert" and r.get("summary_revert"))
+            )
             for r in line.get("results", [])
         )
     ]
@@ -392,14 +396,28 @@ def retype_v3(until: str) -> dict:
         if i % 200 == 0:
             print(f"{now_utc()} texts: {i} of {len(todo)} pages, {calls} calls", flush=True)
     by_host: dict[str, list[Result]] = dd(list)
+    stuck: dict[str, list[Result]] = dd(list)  # summary reverts whose texts could not be read
     for line, results, _ in pages:
+        h = host[(line["wiki"], line["page_id"])]
         for r in results:
-            if r.remove_status == "found" and r.removal_type in linkhistory.TEXT_TYPES:
+            if r.remove_status != "found":
+                continue
+            if r.removal_type in linkhistory.TEXT_TYPES:
                 r.summary_revert = None
-                by_host[host[(line["wiki"], line["page_id"])]].append(r)
-    for h, rs in sorted(by_host.items()):
+                by_host[h].append(r)
+            elif r.removal_type == "revert" and r.summary_revert:
+                stuck[h].append(r)
+    unreadable_now_unknown = 0
+    for h in sorted(set(by_host) | set(stuck)):
         counting = linkhistory.Counting(client)
-        linkhistory.apply_summaries(counting, h, rs, summaries)
+        linkhistory.apply_summaries(counting, h, by_host.get(h, []), summaries)
+        if stuck.get(h):
+            says = summaries.says_revert(counting, h, sorted({r.removed_rev for r in stuck[h]}))
+            for r in stuck[h]:
+                r.summary_revert = says.get(r.removed_rev)
+                if not r.summary_revert:
+                    r.removal_type = "unknown"
+                    unreadable_now_unknown += 1
         calls += counting.calls
     changes: Counter = Counter()
     by_edition: dict[str, Counter] = dd(Counter)
@@ -425,6 +443,7 @@ def retype_v3(until: str) -> dict:
         ),
         "calls": calls,
         "changed": sum(changes.values()),
+        "summary_reverts_unreadable_now_unknown": unreadable_now_unknown,
         "changes": dict(changes.most_common()),
         "by_edition": {
             w: dict(c) for w, c in sorted(by_edition.items(), key=lambda kv: -sum(kv[1].values()))

@@ -102,11 +102,12 @@ class Summaries:
 
     def __init__(self, cache: Path | None = None) -> None:
         self.cache = cache
-        self.phrases: dict[str, list[str]] = {}
+        self.phrases: dict[str, list[list[str]]] = {}
         if cache is not None and cache.exists():
             self.phrases = json.loads(cache.read_text(encoding="utf-8"))
 
-    def phrases_of(self, client: Any, host: str) -> list[str]:
+    def phrases_of(self, client: Any, host: str) -> list[list[str]]:
+        """The literal parts of each of the edition's undo and rollback messages."""
         if host not in self.phrases:
             data = client.action(
                 host,
@@ -116,13 +117,11 @@ class Summaries:
                     "uselang": "content",
                 },
             )
-            found = []
+            found: list[list[str]] = []
             for m in data.get("query", {}).get("allmessages", []):
-                phrase = (
-                    history.message_phrase(m.get("content", "")) if "missing" not in m else None
-                )
-                if phrase and phrase not in found:
-                    found.append(phrase)
+                parts = history.message_parts(m.get("content", "")) if "missing" not in m else []
+                if parts and parts not in found:
+                    found.append(parts)
             self.phrases[host] = found
             if self.cache is not None:
                 self.cache.parent.mkdir(parents=True, exist_ok=True)
@@ -208,12 +207,15 @@ def fetch_with_parents(
 
 def retype_texts(client: Any, host: str, results: list[Result], urls: dict[str, str]) -> int:
     """Type again, from their two texts, the removals the paragraph and reference rules decide
-    (``section_removed`` or ``citation_removed``); a removal whose texts cannot be read keeps
-    its type. Returns how many changed. The texts are read in memory only."""
+    (``section_removed`` or ``citation_removed``) and those a summary made reverts (their type
+    from the texts comes back, for the summary to be asked again); a removal whose texts cannot
+    be read keeps its type. Returns how many changed. The texts are read in memory only."""
     need = [
         r
         for r in results
-        if r.remove_status == "found" and r.removal_type in BLOCK_TYPES and r.removed_rev
+        if r.remove_status == "found"
+        and r.removed_rev
+        and (r.removal_type in BLOCK_TYPES or (r.removal_type == "revert" and r.summary_revert))
     ]
     if not need:
         return 0

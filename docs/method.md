@@ -221,9 +221,9 @@ kept, and the summary is never stored, logged or printed. It counts as a revert 
 English revert words (reverted, rv, undid, restored, rollback and their forms; previous
 revision, previous version, prev rev) or the
 edition's own undo or rollback summary, taken from its interface messages (`undo-summary`,
-`revertpage` and their variants, in the edition's language: the longest literal phrase of
-each, such as "Undid revision" or "rückgängig gemacht"). A removal whose summary says so is a
-`revert`.
+`revertpage` and their variants, in the edition's language): every literal part of a message,
+in order, as the undo or rollback button writes it ("Undid revision ... by ..."), so a single
+common word of a message is not enough. A removal whose summary says so is a `revert`.
 
 **The hand check is blind.** A person labels about 100 removals, drawn by the rules' type from
 a fixed seed, in a workbook whose rows are shuffled and show no rules' type: each row gives the
