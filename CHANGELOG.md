@@ -17,6 +17,19 @@ All notable changes to ChatTagCite are listed here. The format follows
 - Removal types refined: a revert's edit tags come first; a stripped tag counts the link's
   address before and after (a page citing one source twice is not stripped when the tagged copy
   goes); a redirect is recognized in any language; a link written percent-decoded is found.
+- Removal types in the hand check's order (redirect, revert, stripped tag, section, citation):
+  a revert also when the text is any earlier version's, or when the removing edit's summary says
+  so (the one summary ever requested, for removing revisions only, read in memory, kept as a yes
+  or no; an edition's undo or rollback message matches only with all its parts in order); a
+  paragraph stays when at least 60% of its words are still there in order; a whole reference,
+  over one line or several, is the citation; "previous revision" phrasing is a revert.
+- The blind hand check (`handcheck.py`): a workbook with a Guide and a Check sheet, shuffled
+  rows without the rules' types, dropdowns, the key kept apart; agreement by type, the confusion
+  table and Cohen's kappa, for every row and the rows marked sure. `openpyxl` for development.
+- Removals typed again on the refined rules (`s3_history.py retype-v3`), and pages redone.
+- `regimes` gains the launch of ChatGPT search (31 October 2024) as the start of the `chatgpt`
+  tag; `added_before_tag` in `links` and `enwiki_filter_additions` flags an adding date before
+  its tag (1 January 2024 for a tag with no start).
 - `links` gains `add_status`, `added_rev_id`, `added_at`, `remove_status`, `removed_rev_id`,
   `removed_at`, `removal_type` and `views_while_present`; `enwiki_filter_additions` gains
   `reached_snapshot` and the removal of English filter-route links that no snapshot holds.
