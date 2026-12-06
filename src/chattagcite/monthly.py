@@ -28,9 +28,9 @@ asked again (``linkhistory.page_needs_work``, ``pageviews.series_done``).
 **Caps** (set on 6 Dec 2026 from January's expected load, each with at least a 20% margin):
 dumps 25 GB for the ``externallinks`` run (18.75 GB in December, about 18.95 GB expected) and
 9 GB for English ``change_tag`` (6.6 GB, about 6.7 GB expected); Action API 25,000 calls (page
-lookups, the filter's compares, the history, the bot marks, the rules: about 6,200 expected);
-Analytics 24,000 calls (one per article: about 17,250 expected). A step over its cap stops the run cleanly: it exits
-non-zero, so the next night goes on with it. ``CHATTAGCITE_DUMPS_GB``,
+lookups, the filter's compares, the history, the rules: about 6,100 expected); Analytics 24,000
+calls (one per article: about 17,250 expected). A step over its cap stops the run cleanly: it
+exits non-zero, so the next night goes on with it. ``CHATTAGCITE_DUMPS_GB``,
 ``CHATTAGCITE_CHANGE_TAG_GB``, ``CHATTAGCITE_ACTION_CALLS`` and ``CHATTAGCITE_ANALYTICS_CALLS``
 set other caps (a rehearsal's lower ones); ``CHATTAGCITE_VIEWS_END`` (YYYYMMDD, a rehearsal)
 ends the views there instead of yesterday.
