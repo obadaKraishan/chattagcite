@@ -239,3 +239,18 @@ def test_each_caps_use_for_the_pull_request(tmp_path: Path) -> None:
     assert u["change_tag_gb"]["used"] == 6.7 and u["action_calls"]["used"] == 1
     assert u["analytics_calls"] == {"used": 2, "busiest_night": 2, "cap": 24_000,
                                     "busiest_night_share": 0.0}  # fmt: skip
+
+
+def test_the_bot_page_sentence_points_to_the_count_when_there_are_marks() -> None:
+    from chattagcite import card
+
+    approval = {"bot": "ZzBot", "task": "1", "wiki": "enwiki", "title": "Zz", "does": "strips"}
+    pages = {"editions": 20, "approvals_naming_a_bot": [approval]}
+    old = card.bot_text({"bot_pages": pages})
+    assert old.endswith("a stripped tag may come from an editor, a tool or a bot.")
+    new = card.bot_text({"bot_pages": pages, "bot_marks": {"stripped": {"known": 1}}})
+    assert new.endswith(
+        "How many removals bot accounts made is counted next; the others came from editors, "
+        "some using tools."
+    )
+    assert "cannot tell" not in new

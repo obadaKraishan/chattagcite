@@ -21,6 +21,8 @@ All notable changes to ChatTagCite are listed here. The format follows
 - The card, the method and the schema say what is read about removing edits: the summary (a
   yes or no on reverts) and, from 0.1.1, the user (a yes, no or unknown on bots), each asked for
   by revision id and read in memory only.
+- With the bot marks, the bot-page sentence no longer says the removals cannot be told apart:
+  it points to the count that follows; the CSV note says `removed_by_bot` is written as words.
 - The weighted figure of the fresh check says that about half of its weight rests on three
   labelled rows.
 - The time-to-removal shares are kept unrounded in `numbers.json`, so each percent on the card is

@@ -399,13 +399,21 @@ def bot_text(f: dict[str, Any]) -> str:
             "most tagged links mentions tracking parameters."
         )
     t = named[0]
+    if f.get("bot_marks"):  # the bot mark counts them (bot_mark_text, next)
+        tail = (
+            "How many removals bot accounts made is counted next; the others came from editors, "
+            "some using tools."
+        )
+    else:
+        tail = (
+            "The search cannot tell which removals that bot made: a stripped tag may come from "
+            "an editor, a tool or a bot."
+        )
     return (
         f"Of the bot approvals in the project pages of the {b['editions']} editions with the "
         f"most tagged links, {'one mentions' if len(named) == 1 else f'{len(named)} mention'} "
         f"tracking parameters: {t['bot']}'s task {t['task']} on {LANG.get(t['wiki'], t['wiki'])} "
-        f"Wikipedia ({t['title']}), which {t['does']}, chatbots' tags among them. The search "
-        "cannot tell which removals that bot made: a stripped tag may come from an editor, a "
-        "tool or a bot."
+        f"Wikipedia ({t['title']}), which {t['does']}, chatbots' tags among them. {tail}"
     )
 
 
@@ -602,8 +610,9 @@ someone removes it.
   editions with the most tagged links.
 
 Every table is in `data/` as Parquet and in `csv/` as gzipped CSV. In the CSV files, yes and
-no are 1 and 0, dates are YYYY-MM-DD (UTC days), and an empty cell has no value. **No table
-holds a revision id or a time finer than a day.**
+no are 1 and 0, except `removed_by_bot`, written as yes, no or unknown; dates are YYYY-MM-DD
+(UTC days), and an empty cell has no value. **No table holds a revision id or a time finer than
+a day.**
 
 Editions enter at different dumps: English from {f["first_snapshot_by_group"]["enwiki"]}, the
 twelve next largest from {f["first_snapshot_by_group"]["big"]}, every other edition from
