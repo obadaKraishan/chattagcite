@@ -6,6 +6,11 @@ All notable changes to ChatTagCite are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The Zenodo DOI of the code and documents (all versions, 10.5281/zenodo.24893999; 0.1.0, 10.5281/zenodo.24894000) in the
+  README, the citation file, the data card and the Kaggle description; the pack's citation file
+  names the repository and the DOI as the code's, never as the data's.
+
 ## [0.1.0] - 2026-12-06
 
 The first release: the dataset on Hugging Face (https://huggingface.co/datasets/obadakr/chattagcite,

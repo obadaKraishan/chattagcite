@@ -203,3 +203,21 @@ def test_card_problems() -> None:
     text += f"\nDRAFT {release.TRACE} {release.STRIPPED} No language model produced any value."
     assert release.card_problems(text, draft=True) == []
     assert any("DRAFT" in p for p in release.card_problems(text, draft=False))
+
+
+def test_zenodo_doi_only_once_the_repository_is_public() -> None:
+    from chattagcite.card import card_text
+
+    rows = {t: 0 for t in release.TABLES}
+    base = {"rows": rows, "hidden": {}, "version": "0.0.1", "start_rows": 0, "draft": False}
+    f = {**facts(), **base, "doi": None, "sizes": {}}
+    closed = card_text({**f, "repo_public": False})
+    opened = card_text({**f, "repo_public": True})
+    assert release.ZENODO_CONCEPT_DOI not in closed and release.REPO_URL not in closed
+    assert release.ZENODO_CONCEPT_DOI in opened and release.REPO_URL in opened
+    assert f"[Data set]. Hugging Face. {release.HF_URL}\n" in opened  # the data's own: no DOI
+    cff = release.dataset_citation("0.0.1", "2026-12-06", None, True)
+    assert release.ZENODO_CONCEPT_DOI in cff and "\ndoi:" not in cff and "type: dataset" in cff
+    k = release.kaggle_description({**f, "repo_public": True})
+    assert release.REPO_URL in k and release.ZENODO_CONCEPT_DOI in k
+    assert release.REPO_URL not in release.kaggle_description({**f, "repo_public": False})

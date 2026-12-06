@@ -16,6 +16,14 @@ authors:
     affiliation: "College of Media and Communication, Texas Tech University"
     orcid: "https://orcid.org/0009-0007-7180-8620"
 license: Apache-2.0
+doi: 10.5281/zenodo.24893999
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.24893999
+    description: "The software and documents on Zenodo, all versions"
+  - type: doi
+    value: 10.5281/zenodo.24894000
+    description: "The software and documents on Zenodo, version 0.1.0"
 version: "0.1.0"
 date-released: "2026-12-06"
 repository-code: "https://github.com/obadaKraishan/chattagcite"

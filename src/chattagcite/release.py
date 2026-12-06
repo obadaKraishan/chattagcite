@@ -60,6 +60,8 @@ KAGGLE_OWNER = "obadakraishan"
 KAGGLE_URL = f"https://www.kaggle.com/datasets/{KAGGLE_OWNER}/chattagcite"
 REPO_URL = "https://github.com/obadaKraishan/chattagcite"
 ORCID = "0009-0007-7180-8620"
+#: The Zenodo DOI of the code and documents, all versions (it resolves to the latest).
+ZENODO_CONCEPT_DOI = "10.5281/zenodo.24893999"
 CC0 = "CC0-1.0"
 TRACE = (
     "A tracking tag shows that a link passed through a chatbot's interface. It does not show who "
@@ -720,7 +722,13 @@ def dataset_citation(version: str, released: str, doi: str | None, repo_public: 
         f'url: "{HF_URL}"',
     ]
     if repo_public:
-        lines.append(f'repository-code: "{REPO_URL}"')
+        lines += [
+            f'repository-code: "{REPO_URL}"',
+            "identifiers:",
+            "  - type: doi",
+            f"    value: {ZENODO_CONCEPT_DOI}",
+            '    description: "The code and documents that build the dataset, on Zenodo (all versions)"',
+        ]
     if doi:
         lines.append(f'doi: "{doi}"')
     lines += [
@@ -1054,6 +1062,15 @@ def kaggle_description(f: dict[str, Any]) -> str:
         "Wikimedia's public data.",
         "",
         f"The full data card, the method and the Parquet files are on Hugging Face: {HF_URL}",
+        *(
+            [
+                "",
+                f"The code that builds it: {REPO_URL} (Apache-2.0). Its code and documents are "
+                f"archived on Zenodo: https://doi.org/{ZENODO_CONCEPT_DOI} (all versions).",
+            ]
+            if f.get("repo_public")
+            else []
+        ),
         "",
         "License: CC0 1.0. Wikipedia and Wikimedia are trademarks of the Wikimedia Foundation; "
         "ChatTagCite is independent of it.",
