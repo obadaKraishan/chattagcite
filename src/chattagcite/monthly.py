@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import json
 import os
 import signal
@@ -367,6 +368,48 @@ def record_delivery(
     return entry
 
 
+def usage_against_caps(
+    starts: list[str], caps: Caps, log: Path = Path("data/usage_log.csv"), until: str = ""
+) -> dict[str, Any]:
+    """Each cap's use, from the usage log: the month's run in all (from its first start) and its
+    busiest night (each night's caps count from that night's start). The draft pull request
+    gives them, so a session raises a cap before it binds: the Analytics calls grow with the
+    links still present, the dumps with the wikis."""
+    starts = sorted(starts)
+    nights: list[dict[str, float]] = [
+        {"externallinks_gb": 0.0, "change_tag_gb": 0.0, "action_calls": 0, "analytics_calls": 0}
+        for _ in starts
+    ]
+    if starts and log.exists():
+        with log.open(newline="", encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                t = r["time"]
+                if t < starts[0] or (until and t >= until):
+                    continue
+                n = nights[max(i for i, s in enumerate(starts) if s <= t)]
+                if r["kind"] == "action":
+                    n["action_calls"] += 1
+                elif r["kind"] == "analytics":
+                    n["analytics_calls"] += 1
+                elif r["kind"] == "dumps" and "-externallinks.sql" in r["path"]:
+                    n["externallinks_gb"] += int(r["bytes"] or 0) / 1e9
+                elif r["kind"] == "dumps" and "-change_tag.sql" in r["path"]:
+                    n["change_tag_gb"] += int(r["bytes"] or 0) / 1e9
+    limit = {
+        "externallinks_gb": caps.dumps_gb,
+        "change_tag_gb": caps.change_tag_gb,
+        "action_calls": caps.action_calls,
+        "analytics_calls": caps.analytics_calls,
+    }
+    out: dict[str, Any] = {"nights": len(starts), "first_start": starts[0] if starts else ""}
+    for key, cap in limit.items():
+        total = sum(n[key] for n in nights)
+        busiest = max((n[key] for n in nights), default=0)
+        out[key] = {"used": round(total, 3), "busiest_night": round(busiest, 3), "cap": cap,
+                    "busiest_night_share": round(busiest / cap, 3) if cap else None}  # fmt: skip
+    return out
+
+
 INDEX_URL = "https://dumps.wikimedia.org/index.json"
 
 
@@ -463,8 +506,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not rd.ready:
         return 1
+    state.setdefault("starts", []).append(args.since)  # each night's caps count from its start
+    save_state(state)
     code, stopped = run_steps(todo, state, log=sys.stdout)
     print(json.dumps({"run": rd.run, "done": state["done"], "stopped_at": stopped}), flush=True)
+    if code == 0:
+        usage = usage_against_caps(state["starts"], caps_from())
+        out = Path("data/release") / f"{args.version}.usage.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(usage, indent=1) + "\n", encoding="utf-8")
+        print(json.dumps({"caps": usage}), flush=True)
     return code
 
 

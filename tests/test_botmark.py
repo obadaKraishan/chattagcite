@@ -213,3 +213,29 @@ def test_the_card_gives_the_shares_and_says_what_is_read() -> None:
     assert card.bot_mark_text({"bot_marks": None}) == ""
     w = {"cells": {"a": {"population": 49, "labelled": 1}, "b": {"population": 51, "labelled": 9}}}
     assert card.single_row_weight(w) == "about half of that weight rests on three labelled rows"
+
+
+def test_each_caps_use_for_the_pull_request(tmp_path: Path) -> None:
+    log = tmp_path / "usage_log.csv"
+    d, en, an = "dumps.wikimedia.org", "en.wikipedia.org", "wikimedia.org"
+    el = "/enwiki/20270101/enwiki-20270101-externallinks.sql.gz"
+    ct = "/enwiki/20270101/enwiki-20270101-change_tag.sql.gz"
+    pv = "/api/rest_v1/metrics/pageviews/x"
+    rows = [
+        ("2027-01-04T08:50:00Z", d, el, 5_000_000_000, "dumps"),
+        ("2027-01-04T09:30:00Z", d, ct, 6_700_000_000, "dumps"),
+        ("2027-01-04T10:00:00Z", en, "/w/api.php?action=query", 300, "action"),
+        ("2027-01-05T09:00:00Z", an, pv, 900, "analytics"),
+        ("2027-01-05T09:00:01Z", an, pv, 900, "analytics"),
+        ("2027-01-03T09:00:00Z", en, "/w/api.php?action=query", 300, "action"),
+    ]
+    log.write_text("time,method,host,path,status,bytes,kind\n" + "".join(
+        f"{t},GET,{h},{p},200,{b},{k}\n" for t, h, p, b, k in rows))  # fmt: skip
+    u = monthly.usage_against_caps(["2027-01-04T08:47:00Z", "2027-01-05T08:47:00Z"],
+                                   monthly.Caps(), log)  # fmt: skip
+    assert u["nights"] == 2
+    assert u["externallinks_gb"] == {"used": 5.0, "busiest_night": 5.0, "cap": 25.0,
+                                     "busiest_night_share": 0.2}  # fmt: skip
+    assert u["change_tag_gb"]["used"] == 6.7 and u["action_calls"]["used"] == 1
+    assert u["analytics_calls"] == {"used": 2, "busiest_night": 2, "cap": 24_000,
+                                    "busiest_night_share": 0.0}  # fmt: skip
