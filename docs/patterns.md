@@ -1,6 +1,7 @@
 # Patterns
 
-Status: draft, 4 December 2026. A parameter is listed only with a source; none is guessed.
+Status: as used in release 0.1.0 (6 December 2026). A parameter is listed only with a source;
+none is guessed.
 
 > A tracking tag shows that a link passed through a chatbot's interface. It does not show who
 > added the link, or that any text was written by AI.
