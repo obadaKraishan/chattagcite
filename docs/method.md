@@ -308,7 +308,7 @@ query strings can hold page ids of user pages; the repository keeps a daily summ
 - **Dated.** 26,289 of the 27,524 tagged article links have an adding revision: 10,777 added
   after their edition's first snapshot and 15,512 that survived to it. 650 are not in their
   page's text (templates, or the text writes them differently), 143 meet a hidden text and 433
-  sit on pages that no longer exist. In English, 11,326 adding revisions came from the filter
+  sit on pages that no longer exist. In English, 4,162 adding revisions came from the filter
   route, checked to hold the link. The earliest adding dates by tag: `perplexity` 15 July 2024,
   `chatgpt` 1 November 2024 (the day after ChatGPT search launched), `openai` 8 December 2025,
   `copilot` 12 December 2025, `gemini` 11 September 2026; no adding date is before its tag.
