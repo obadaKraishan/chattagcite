@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import sys
 from collections import Counter
 from dataclasses import asdict
@@ -26,14 +27,15 @@ from chattagcite.backfill import GB, append_manifest, read_manifest
 from chattagcite.dumps import BASE
 from chattagcite.http import Client, Limits, now_utc
 
-RUN = "20261201"
+#: The run read (the monthly job passes the new one).
+RUN = os.environ.get("CHATTAGCITE_RUN", "20261201")
 HOST = "en.wikipedia.org"
 OUT = Path("data/interim/filter1346")
 RAW = Path("data/raw/filter1346")
 LOG = Path("data/usage_log.csv")
 
 
-INDEX = Path("data/raw/dumps-meta/index-20261204.json")
+INDEX = Path(os.environ.get("CHATTAGCITE_INDEX", "data/raw/dumps-meta/index-20261204.json"))
 
 
 def file_info(client: Client, job: str) -> dict:

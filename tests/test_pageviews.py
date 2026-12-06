@@ -25,3 +25,14 @@ def test_daily() -> None:
         ("20260102", 5),
     ]
     assert pageviews.daily(FakeClient(None), "fy.wikipedia", "A", "20260101", "20260102") == []
+
+
+def test_series_done_needs_the_start_and_the_end() -> None:
+    from chattagcite.pageviews import series_done
+
+    plan = {"start": "20260301", "end": "20270103"}
+    assert series_done({"start": "20260301", "end": "20270103", "status": "ok"}, plan)
+    assert not series_done({"start": "20260301", "end": "20261204", "status": "ok"}, plan)
+    assert not series_done({"start": "20260401", "end": "20270103", "status": "ok"}, plan)
+    assert not series_done({"start": "20260301", "end": "20270103", "status": "error"}, plan)
+    assert not series_done(None, plan)

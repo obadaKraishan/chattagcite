@@ -347,3 +347,16 @@ def test_removals_are_typed_again_from_their_texts() -> None:
     res = [Result("k", removed_rev=1012, removal_type="section_removed", **base)]
     assert linkhistory.retype_texts(FakeWiki(texts), "xx", res, {"k": URL}) == 0
     assert res[0].removal_type == "section_removed"
+
+
+def test_page_needs_work_for_new_links_new_removals_and_errors() -> None:
+    from chattagcite.linkhistory import page_needs_work
+
+    job = {"tasks": [{"key": "a"}, {"key": "b", "gone": True}]}
+    line = {"results": [{"key": "a", "remove_status": ""}, {"key": "b", "remove_status": "found"}]}
+    assert not page_needs_work(job, line)
+    assert page_needs_work({"tasks": [*job["tasks"], {"key": "c"}]}, line)  # a new link
+    gone_now = {"tasks": [{"key": "a", "gone": True}, {"key": "b", "gone": True}]}
+    assert page_needs_work(gone_now, line)  # a link gone since the last search
+    assert page_needs_work(job, {**line, "error": "ApiError: x"})
+    assert page_needs_work(job, None)

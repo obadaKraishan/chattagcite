@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -30,6 +31,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from chattagcite.http import BudgetExceeded, Client, Limits, SourceBlocked, now_utc
+from chattagcite.pageviews import series_done
 from chattagcite.tables import read, read_history
 
 TABLES = Path("data/interim/tables")
@@ -37,8 +39,8 @@ HISTORY = Path("data/interim/history/results.jsonl")
 OUT = Path("data/interim/pageviews")
 PLAN = OUT / "plan.jsonl"
 SERIES = OUT / "series.jsonl"
-SINCE = "2026-12-05T13:00:00Z"
-BUDGET = 17_000
+SINCE = os.environ.get("CHATTAGCITE_SINCE", "2026-12-05T13:00:00Z")
+BUDGET = int(os.environ.get("CHATTAGCITE_BUDGET", "17000"))
 API = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article"
 
 
@@ -134,13 +136,14 @@ def read_jsonl(path: Path) -> list[dict]:
 
 def run(max_n: int = 0, quiet_check=None) -> None:
     jobs = read_jsonl(PLAN)
-    # an article counts as done when its series starts no later than the plan's start (a
-    # history redone since may have found an earlier adding date)
-    fetched: dict[tuple[str, int], str] = {}
+    # an article counts as done when its latest series starts no later than the plan's start
+    # (a history redone since may have found an earlier adding date) and reaches its end (a
+    # monthly update fetches the new days)
+    fetched: dict[tuple[str, int], dict] = {}
     for e in read_jsonl(SERIES):
-        fetched[(e["wiki"], e["page_id"])] = e["start"]
-    planned = {(p["wiki"], p["page_id"]): p["start"] for p in jobs}
-    done = {k for k, s in fetched.items() if k in planned and s <= planned[k]}
+        fetched[(e["wiki"], e["page_id"])] = e
+    planned = {(p["wiki"], p["page_id"]): p for p in jobs}
+    done = {k for k, e in fetched.items() if k in planned and series_done(e, planned[k])}
     client = Client(
         "data/usage_log.csv",
         limits=Limits(max_calls=BUDGET, max_bytes=10**12, kinds=("analytics",)),

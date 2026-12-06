@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import random
 import sys
 import time
@@ -42,9 +43,9 @@ EDITIONS = Path("data/interim/s1/editions.csv")
 LOG = Path("data/usage_log.csv")
 #: The editions' undo and rollback summary phrases (from their interface messages).
 PHRASES = Path("data/interim/siteinfo/revert_messages.json")
-#: The session's start: its Action API budget counts from here.
-SINCE = "2026-12-05T13:00:00Z"
-BUDGET = 150_000
+#: The batch's start: its Action API budget counts from here (the monthly job passes its own).
+SINCE = os.environ.get("CHATTAGCITE_SINCE", "2026-12-05T13:00:00Z")
+BUDGET = int(os.environ.get("CHATTAGCITE_BUDGET", "150000"))
 
 
 def iso(dt: datetime) -> str:
@@ -223,7 +224,20 @@ def run(
                 chosen.append(pick)
                 n += len(pick["tasks"])
         jobs = chosen
-    done = set() if redo else {(r["wiki"], r["page_id"]) for r in read_jsonl(out)}
+    # a page is done when its latest line still answers its job (a monthly update asks again
+    # for pages with a new link or a link gone since, and for pages that ended in an error)
+    latest_lines: dict[tuple[str, int], dict] = {}
+    for r in read_jsonl(out):
+        latest_lines[(r["wiki"], r["page_id"])] = r
+    done = (
+        set()
+        if redo
+        else {
+            (j["wiki"], j["page_id"])
+            for j in jobs
+            if not linkhistory.page_needs_work(j, latest_lines.get((j["wiki"], j["page_id"])))
+        }
+    )
     client = Client(
         LOG,
         limits=Limits(max_calls=BUDGET, max_bytes=10**12, kinds=("action",)),

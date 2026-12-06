@@ -577,3 +577,19 @@ def _find_add(page: Page, t: Task) -> int | str:
         if before:
             return "added_before_earliest"
     return a
+
+
+def page_needs_work(job: dict[str, Any], line: dict[str, Any] | None) -> bool:
+    """Whether a page's latest result line still answers its job: the monthly update asks again
+    for a page with a link it has no result for, a link now gone whose removal was not searched,
+    or a line that ended in an error. A page whose job did not change is not asked again."""
+    if line is None or "error" in line:
+        return True
+    have = {r["key"]: r for r in line.get("results", [])}
+    for t in job.get("tasks", []):
+        r = have.get(t["key"])
+        if r is None:
+            return True
+        if t.get("gone") and not r.get("remove_status"):
+            return True
+    return False
