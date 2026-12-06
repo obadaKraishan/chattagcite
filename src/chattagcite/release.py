@@ -1123,7 +1123,7 @@ def main(argv: list[str] | None = None) -> int:
             facts,
             names,
             cover if cover.exists() else None,
-            date.today(),
+            datetime.now(timezone.utc).date(),  # dates are UTC days
             draft=not args.final,
             repo_public=args.repo_public,
             doi=args.doi,
