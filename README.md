@@ -10,10 +10,12 @@ article in the meantime, in every Wikipedia language edition that the monthly du
 added the link, or that any text was written by AI.**
 
 ## The data
-The dataset is published on Hugging Face, `obadakr/chattagcite`
-(https://huggingface.co/datasets/obadakr/chattagcite), with a copy on Kaggle
-(`obadakraishan/chattagcite`), under CC0 1.0. Start with `00_start_here.csv`: one row per tagged
-link in an article, which opens in a spreadsheet. The data card describes every table, what
+Version 0.1.0 (6 December 2026) is published on Hugging Face, `obadakr/chattagcite`
+(https://huggingface.co/datasets/obadakr/chattagcite, tag `v0.1.0`), with a copy on Kaggle
+(https://www.kaggle.com/datasets/obadakraishan/chattagcite), under CC0 1.0. It covers the monthly
+dumps from 1 March to 1 December 2026; a new patch version comes each month on Hugging Face.
+Start with `00_start_here.csv`: one row per tagged link in an article, which opens in a
+spreadsheet. The data card describes every table, what
 each removal type means, how good the types are, and what is counted but never listed.
 
 ```python

@@ -6,7 +6,17 @@ All notable changes to ChatTagCite are listed here. The format follows
 
 ## [Unreleased]
 
-### Added
+## [0.1.0] - 2026-12-06
+
+The first release: the dataset on Hugging Face (https://huggingface.co/datasets/obadakr/chattagcite,
+tag `v0.1.0`) and a copy on Kaggle (https://www.kaggle.com/datasets/obadakraishan/chattagcite).
+Tagged links in every Wikipedia edition the monthly dumps cover, from the dumps of 2026-03-01 to
+2026-12-01: 27,524 tagged links in 16,508 articles of 162 editions, with their adding and
+removal days, seven removal types and the articles' views meanwhile; English additions from
+edit filter 1346 since March 2025. No revision id, no time finer than a day, and no row on a
+user or project page in the public tables. Data CC0 1.0, code Apache-2.0.
+
+### Added (the release, the jobs and the fresh check)
 - The release pack (`release.py`, `card.py`, `cover.py`): the public form of six tables in
   Parquet with gzipped CSV copies, `00_start_here.csv` and `.xlsx`, `fields.csv`,
   `codebook.csv`, `LICENSES.md`, `CITATION.cff`, a manifest, a data card and a cover drawn
@@ -27,7 +37,9 @@ All notable changes to ChatTagCite are listed here. The format follows
 - `Client.stream` takes extra headers (EventStreams' `Last-Event-ID`).
 - `NOTICE` and `.zenodo.json`.
 
-### Changed
+### Changed (for the release)
+- CI: a pull request runs Python 3.10 to 3.13, the four checks `main` requires before a merge;
+  a push to `main` runs Python 3.12.
 - Public tables: no revision ids and no time finer than a UTC day (`added_on`, `removed_on`,
   `last_edit_on`); rows on project pages (namespaces 4 and 5), like user pages, are counted,
   never listed, and so are tagged URLs that point at either.
@@ -41,7 +53,7 @@ All notable changes to ChatTagCite are listed here. The format follows
 ### Fixed
 - The stream's hourly canary events no longer show as gaps.
 
-### Earlier in this cycle
+### Added (the backfill, the history, the removals and the readers)
 - The history of every tagged article link (`linkhistory.py`): the revision that added it and,
   for a gone link, the revision that removed it and how, found page by page by one revision
   list and one k-ary search shared by the page's links, the texts read in memory only. A call
@@ -122,7 +134,7 @@ All notable changes to ChatTagCite are listed here. The format follows
   page-view test.
 - Draft documents: sources and terms, prior art, patterns, schema and method.
 
-### Changed
+### Changed (earlier in the cycle)
 - `in_first_snapshot` is now `survived_to_first_snapshot`.
 - The usage log is no longer tracked: its query strings can hold page ids of user pages. It
   stays on the machine that made the requests.
@@ -132,7 +144,7 @@ All notable changes to ChatTagCite are listed here. The format follows
   CC0 1.0.
 - pydantic and pyarrow are dependencies.
 
-### Fixed
+### Fixed (earlier in the cycle)
 - The README's independence statement named an unrelated organisation; it now names the
   Wikimedia Foundation and notes the trademark.
 - The project skeleton: the `chattagcite` package (version 0.0.1) with a smoke test, the README,
