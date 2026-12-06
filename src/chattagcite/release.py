@@ -171,6 +171,12 @@ FIELDS: tuple[tuple[str, str, str, str], ...] = (
     ("links", "removal_type", "How the link left the page.", "see codebook.csv"),
     (
         "links",
+        "removed_by_bot",
+        "Whether the account that made the removing edit is in a bot group (the edition's or the global one) when the groups were read, not at the time of the edit: yes, no or unknown (the account is hidden, or the edit cannot be read). The account itself is never kept.",
+        "see codebook.csv",
+    ),
+    (
+        "links",
         "views_while_present",
         "Views of the article (all access, user agent) from the adding day to the removal day, or to the last full day for a link still present.",
         "a non-negative integer",
@@ -285,6 +291,12 @@ FIELDS: tuple[tuple[str, str, str, str], ...] = (
     ),
     ("enwiki_filter_additions", "removed_on", "The UTC day of the removing edit.", _D),
     ("enwiki_filter_additions", "removal_type", "How the link left the page.", "see codebook.csv"),
+    (
+        "enwiki_filter_additions",
+        "removed_by_bot",
+        "Whether the account that made the removing edit is in a bot group (the edition's or the global one) when the groups were read, not at the time of the edit: yes, no or unknown (the account is hidden, or the edit cannot be read). The account itself is never kept.",
+        "see codebook.csv",
+    ),
     ("regimes", "regime_id", "The regime's id.", ""),
     ("regimes", "chatbot", "The chatbot.", ""),
     ("regimes", "tag", "The tag.", "see codebook.csv"),
@@ -352,8 +364,14 @@ REMOVAL_TYPES = {
     "citation_removed": "The citation with the link was removed, or replaced by another source, while the text around it stays.",
     "unknown": "The removing edit could not be read (its text is hidden) or was not found.",
 }
+BOT_MARKS = {
+    "yes": "The removing edit's account is in the edition's or the global bot group (when the groups were read).",
+    "no": "Another account, an IP address or a temporary account.",
+    "unknown": "The account is hidden, or the removing edit cannot be read.",
+}
 CODES: dict[str, dict[str, str]] = {
     "removal_type": REMOVAL_TYPES,
+    "removed_by_bot": BOT_MARKS,
     "add_status": {
         "found": "The history search found the adding edit.",
         "created_with_link": "The page was created with the link.",
@@ -874,7 +892,11 @@ def readme_lines(f: dict[str, Any]) -> list[str]:
         "Removal types (removal_type):",
         *[f"  {k}: {v}" for k, v in REMOVAL_TYPES.items()],
         "",
-        "Yes and no are 1 and 0; dates are YYYY-MM-DD (UTC days); an empty cell has no value.",
+        "removed_by_bot: whether the account that made the removing edit is in a bot group "
+        "(yes, no or unknown, written as words); only the answer is kept, never the account.",
+        "",
+        "Other yes and no columns are 1 and 0; dates are YYYY-MM-DD (UTC days); an empty cell "
+        "has no value.",
         "No language model produced any value: every value is extracted by rule from "
         "Wikimedia's public data.",
         "No person is in this dataset: no username, user id or IP address, and no page in the "

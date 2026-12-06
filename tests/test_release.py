@@ -31,7 +31,8 @@ def _link(page: int, ns: int, url: str = URL, **kw) -> dict:
         "snapshots": 10, "survived_to_first_snapshot": False, "status": "present",
         "page_exists": True, "add_status": "found", "added_rev_id": 1000 + page, "added_at": T,
         "added_before_tag": False, "remove_status": None, "removed_rev_id": None,
-        "removed_at": None, "removal_type": None, "views_while_present": 5,
+        "removed_at": None, "removal_type": None, "removed_by_bot": None,
+        "views_while_present": 5,
     }  # fmt: skip
     row.update(kw)
     return row
@@ -41,7 +42,7 @@ def write_tables(d: Path) -> Path:
     d.mkdir(parents=True)
     gone = dict(status="gone", remove_status="found", removed_rev_id=2001,
                 removed_at=datetime(2026, 6, 3, 1, 2, tzinfo=timezone.utc),
-                removal_type="tag_stripped")  # fmt: skip
+                removal_type="tag_stripped", removed_by_bot="yes")  # fmt: skip
     links = [
         _link(1, 0), _link(2, 0, **gone), _link(3, 1), _link(4, 4), _link(5, 5),
         _link(6, 0, url="https://en.wikipedia.org/wiki/Zzproject:Someone?utm_source=chatgpt.com"),
@@ -60,11 +61,11 @@ def write_tables(d: Path) -> Path:
          "tag": "chatgpt", "placement": "first_param", "wrapper": "none", "filter_action": "tag",
          "in_change_tag": True, "reached_snapshot": False, "added_before_tag": False,
          "remove_status": "found", "removed_rev_id": 4000 + i, "removed_at": T,
-         "removal_type": "revert"}
+         "removal_type": "revert", "removed_by_bot": "no"}
         for i, ns in enumerate([0, 0, 118])
     ]  # fmt: skip
     filt.append({**filt[0], "rev_id": None, "page_id": None, "namespace": 2, "title": "",
-                 "removed_rev_id": None, "removed_at": None})  # fmt: skip
+                 "removed_rev_id": None, "removed_at": None, "removed_by_bot": None})  # fmt: skip
     counts = [
         {"snapshot": date(2026, 12, 1), "wiki": "zzwiki", "tag": "chatgpt", "namespace": ns,
          "links": 2, "pages": 1, "hosts": 1, "new_links": None, "removed_links": None,
@@ -128,6 +129,18 @@ def test_public_tables_have_no_revision_id_no_time_and_no_hidden_page(tmp_path: 
     assert links.filter(pa.compute.equal(links["page_id"], 2))["removed_on"][0].as_py() == date(
         2026, 6, 3
     )
+    # the bot mark is public beside the removal type, in links, the start-here file and the
+    # filter route's table, and described in fields.csv and the codebook
+    names = links.column_names
+    assert names.index("removed_by_bot") == names.index("removal_type") + 1
+    assert links.filter(pa.compute.equal(links["page_id"], 2))["removed_by_bot"][0].as_py() == "yes"
+    assert "removed_by_bot" in (pack / "00_start_here.csv").read_text().splitlines()[0]
+    assert (
+        "removed_by_bot"
+        in pq.read_table(pack / "data/enwiki_filter_additions.parquet").column_names
+    )
+    assert (pack / "fields.csv").read_text().count("removed_by_bot") == 2
+    assert "removed_by_bot,yes," in (pack / "codebook.csv").read_text()
     filt = pq.read_table(pack / "data/enwiki_filter_additions.parquet")
     assert "rev_id" not in filt.column_names and "timestamp" not in filt.column_names
     assert set(filt["namespace"].to_pylist()) == {0, 118}

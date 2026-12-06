@@ -18,9 +18,11 @@ edition of the last snapshot has its ``externallinks`` job of that run done, and
 ``page`` and ``change_tag`` jobs, by the dumps' ``index.json`` (one file, fetched by the job
 script). Until then the job says "not ready"; from the 12th on it says so as a notice.
 
-**What.** The steps below run in order, each as its own process from the repository, with the
-month's caps; each step's end is written to ``data/interim/monthly/<run>/state.json``, so a run
-that stopped (a cap, the network, the computer asleep) goes on at that step the next night.
+**What.** The steps below run in order (the bot marks of the month's new removals right after
+the history, with the bot groups read again that month), each as its own process from the
+repository, with the month's caps; each step's end is written to
+``data/interim/monthly/<run>/state.json``, so a run that stopped (a cap, the network, the
+computer asleep) goes on at that step the next night.
 Every request goes through the project's client (shared lock, pacing, the Monday window, the
 usage log); the dump downloads hold at most two connections. Pages already answered are not
 asked again (``linkhistory.page_needs_work``, ``pageviews.series_done``).
@@ -233,6 +235,19 @@ def steps(
         Step("tables (snapshot)", tables, "no request"),
         Step("history plan", (*h, "plan"), "no request"),
         Step("history", (*h, "run"), f"{c.action_calls:,} Action calls in all", act),
+        Step(
+            "bot marks",
+            (
+                *m,
+                "chattagcite.botmark",
+                "run",
+                "--since",
+                since,
+                "--max-action-calls",
+                str(c.action_calls),
+            ),
+            "the month's Action calls (the bot groups read again)",
+        ),
         Step("tables (history)", tables, "no request"),
         Step("views plan", (*v, "plan", "--end", yesterday), "no request"),
         Step("views", (*v, "run"), f"{c.analytics_calls:,} Analytics calls", ana),
