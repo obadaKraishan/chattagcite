@@ -114,14 +114,18 @@ def parse(data: str) -> dict[str, Any] | None:
     return event
 
 
-def read_event(data: str) -> tuple[dict[str, Any] | None, bool | None]:
+def read_event(data: str, keep_canary: bool = False) -> tuple[dict[str, Any] | None, bool | None]:
     """An event and its bot flag: ``performer.user_is_bot`` is read first, then ``performer``
-    and every user field are dropped. None for canary events and text that is not an event."""
+    and every user field are dropped. None for text that is not an event, and for canary
+    events (the service's hourly test events) unless ``keep_canary``: a reader that keeps
+    stream positions needs them, since they take offsets in the topics."""
     try:
         event = json.loads(data)
     except ValueError:
         return None, None
-    if not isinstance(event, dict) or event.get("meta", {}).get("domain") == "canary":
+    if not isinstance(event, dict):
+        return None, None
+    if event.get("meta", {}).get("domain") == "canary" and not keep_canary:
         return None, None
     performer = event.pop("performer", None)
     by_bot = None

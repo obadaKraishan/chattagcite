@@ -17,7 +17,8 @@ One run (``run``):
    entry per topic: the server's own id names the other topic by ``offset: -1``, its live end,
    which would skip it), and events at or before the position are dropped as repeats. A first
    offset past the position plus one is a gap (the Mac was off longer than the stream keeps),
-   recorded with its offsets and times.
+   recorded with its offsets and times. The service's hourly canary events take offsets too:
+   they move the position and are counted, never kept.
 4. **Caps.** ``FIRST_CAP`` bytes for the first replay; after it, ``RUN_CAP`` a run and
    ``MONTH_CAP`` a calendar month (the first replay not counted). Over a cap the run stops
    cleanly: the window is written up to the positions read, and the next run goes on from there.
@@ -256,7 +257,7 @@ def replay(
                                 tr.ended = "idle"
                     if all_done():
                         break
-                    ev, by_bot = eventstream.read_event(data)
+                    ev, by_bot = eventstream.read_event(data, keep_canary=True)
                     if ev is None:
                         continue
                     meta = ev.get("meta", {})
@@ -288,6 +289,9 @@ def replay(
                     tr.last = Position(off, dt)
                     if tr.first is None:
                         tr.first = tr.last
+                    if meta.get("domain") == "canary":  # a test event: it takes an offset only
+                        res.counts["canary_events"] += 1
+                        continue
                     tr.events += 1
                     res.counts["events"] += 1
                     if not eventstream.is_wikipedia(ev):
@@ -412,6 +416,7 @@ def summary(res: Result, finished: datetime) -> dict[str, Any]:
         "wikipedia_events_without_bot_flag": res.counts["wikipedia_events_without_bot_flag"],
         "repeats_dropped": res.counts["repeats_dropped"],
         "events_unplaced": res.counts["events_unplaced"],
+        "canary_events": res.counts["canary_events"],
         "rows": len(res.rows),
         "rows_added": sum(r.action == "added" for r in res.rows),
         "rows_removed": sum(r.action == "removed" for r in res.rows),

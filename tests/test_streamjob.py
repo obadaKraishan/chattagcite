@@ -286,3 +286,16 @@ def test_main_dry_run_and_checks(tmp_path: Path, capsys: pytest.CaptureFixture[s
     missing = str(tmp_path / "no.json")
     assert streamjob.main(["run", "--store", str(store), "--names", missing, "--dry-run"]) == 2
     assert streamjob.main(["status", "--store", str(store)]) == 0
+
+
+def test_canary_events_move_the_position_and_make_no_gap() -> None:
+    canary = ev(CODFW, 101, 2)
+    canary["meta"]["domain"] = "canary"
+    events = [ev(CODFW, 100, 1, added=[TAGGED]), canary, ev(CODFW, 102, 3), ev(EQIAD, 1, 200)]
+    events.append(ev(CODFW, 103, 200))
+    res = run(Opener([io.BytesIO(sse(events))]))
+    assert res.topics[CODFW].gaps == [] and res.counts["canary_events"] == 1
+    assert res.topics[CODFW].last == Position(102, dt(3)) and res.topics[CODFW].events == 2
+    assert eventstream.read_event(json.dumps(canary)) == (None, None)
+    kept, _ = eventstream.read_event(json.dumps(canary), keep_canary=True)
+    assert kept is not None and "performer" not in kept
