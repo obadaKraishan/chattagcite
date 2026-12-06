@@ -1,6 +1,7 @@
 # Method
 
-Status: the method of the first backfill (December 2026). Nothing is released yet.
+Status: the method of release 0.1.0 (6 December 2026), built from the monthly dumps of March to
+December 2026. How later versions are made and checked is in [publishing](publish.md).
 
 > A tracking tag shows that a link passed through a chatbot's interface. It does not show who
 > added the link, or that any text was written by AI.

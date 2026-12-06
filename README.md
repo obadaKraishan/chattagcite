@@ -52,6 +52,9 @@ the name is used here only to describe the data.
 - [Patterns](docs/patterns.md): the tags and their variants.
 - [Schema](docs/schema.md) and [method](docs/method.md): the tables, the keys, the dates and
   the limits.
+- [The data card of 0.1.0](docs/data-card.md), as published on Hugging Face.
+- [Publishing](docs/publish.md): versions, the monthly update, and what is checked before a
+  monthly version is merged.
 
 ## The code
 `src/chattagcite/` reads the dumps (`sqldump.py`, `backfill.py`), builds and validates the
