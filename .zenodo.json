@@ -1,0 +1,35 @@
+{
+  "title": "ChatTagCite: software and documents for a monthly ledger of Wikipedia citations whose links carry a chatbot's tracking tag",
+  "upload_type": "software",
+  "version": "0.1.0",
+  "description": "<p>The software that builds ChatTagCite, with its documents (sources, prior art, patterns, schema and method). ChatTagCite records Wikipedia citations whose links carry a chatbot's tracking tag (utm_source=chatgpt.com, utm_source=openai, utm_source=copilot.com and a few probes) in every Wikipedia edition the monthly dumps cover: when each link appeared, when and how it was removed (seven removal types, checked by a blind hand check), the site it points to, and the article's views meanwhile. <strong>A tracking tag shows that a link passed through a chatbot's interface. It does not show who added the link, or that any text was written by AI.</strong> No language model produced any value, and the data hold no person: links on user and project pages are counted, never listed. This archive holds the code and documents, no data table. The dataset is published on Hugging Face (obadakr/chattagcite) under CC0 1.0, with a copy on Kaggle (obadakraishan/chattagcite). ChatTagCite is not affiliated with the Wikimedia Foundation.</p>",
+  "creators": [
+    {
+      "name": "Kraishan, Obada",
+      "affiliation": "College of Media and Communication, Texas Tech University",
+      "orcid": "0009-0007-7180-8620"
+    }
+  ],
+  "license": "Apache-2.0",
+  "keywords": [
+    "Wikipedia",
+    "citations",
+    "chatbots",
+    "link tracking",
+    "computational social science",
+    "research software"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://huggingface.co/datasets/obadakr/chattagcite",
+      "relation": "isSupplementTo",
+      "resource_type": "dataset"
+    },
+    {
+      "identifier": "https://www.kaggle.com/datasets/obadakraishan/chattagcite",
+      "relation": "isSupplementTo",
+      "resource_type": "dataset"
+    }
+  ],
+  "access_right": "open"
+}

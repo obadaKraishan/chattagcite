@@ -282,6 +282,30 @@ read, and only the tagged external links added on Wikipedias kept, without page 
 on a user page. The stream percent-encodes a link's query separators, so links are compared
 decoded. Its counts and the comparison with the filter route for the same hours are in §8.
 
+**The stream job** (from 6 December 2026, `streamjob.py`). A launchd job on the maintainer's
+computer checks every night at 01:47 Central whether the store is three days behind, and if so
+replays the stream from each topic's position to ten minutes before it started:
+
+- each event's `performer` is read for one fact only, `user_is_bot`, kept as a yes/no `by_bot`
+  mark on each kept row, and then dropped with every other user field;
+- it keeps the tagged links added to and removed from Wikipedias: edition, namespace, page id,
+  the title of an article only, URL and tag, added or removed, and the revision id and event
+  time for the jobs (not for publication); changes on user pages and URLs pointing at user
+  pages are counted by edition, never listed;
+- positions are per topic and by Kafka offset; a connection asks for each topic from a time a
+  little before its position and drops what it already has; a window ends only when both
+  topics have passed its end, and a topic quiet at the live edge has nothing more before it;
+- the service's hourly canary events take offsets too: they move the position and are counted;
+  an offset missing between two runs is a gap (the computer was off longer than the stream
+  keeps), recorded in the store's coverage file;
+- caps: 30 GB for the first replay, then 25 GB a run and 100 GB a calendar month; over a cap
+  the run stops cleanly and the next one goes on from where it stopped.
+
+The first replay (6 December 2026) read the dense topic from 28 November and the sparse one
+from 24 November: 9.28 million events, 18.9 GB, 2,415 tagged additions and removals kept in 55
+editions, 616 changes on user pages counted. The stream's rows join a monthly version only after
+a session checks them.
+
 ## 7d. Privacy
 
 No table holds a person. No request asks for a user field, and none asks for an edit summary
@@ -289,7 +313,9 @@ except a removing revision's, read in memory for a yes or no (§7a). A user page
 username, so a link on a user page is
 counted, never listed, and so is a link whose target is a user page, since its URL holds a
 username; the names of the user namespaces come from each wiki's `siteinfo`, in every language,
-gender form and alias. Rows whose page's namespace stays unknown (a deleted page no dump read
+gender form and alias. In the public tables the same holds for project pages (namespaces 4 and
+5): some of their subpages are named after an account (investigations, noticeboards, requests
+for rights), so their rows, and tagged URLs that point at them, are counted, never listed. Rows whose page's namespace stays unknown (a deleted page no dump read
 lists) are counted, never listed: 29% of the deleted pages whose namespace was found were user
 pages. The project's own request log stays on the machine that made the requests, since its
 query strings can hold page ids of user pages; the repository keeps a daily summary of it.

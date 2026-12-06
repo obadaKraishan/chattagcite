@@ -7,6 +7,41 @@ All notable changes to ChatTagCite are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- The release pack (`release.py`, `card.py`, `cover.py`): the public form of six tables in
+  Parquet with gzipped CSV copies, `00_start_here.csv` and `.xlsx`, `fields.csv`,
+  `codebook.csv`, `LICENSES.md`, `CITATION.cff`, a manifest, a data card and a cover drawn
+  from the English links; the same rows give the same bytes. `release check` fails on a
+  revision id, a time finer than a day, a column that could hold a person, or a row on a user
+  or project page (namespaces 2 to 5); the Kaggle folder holds plain CSV files, no card file and
+  no cover, and its metadata no `image` key.
+- The stream job (`streamjob.py`): EventStreams `page-links-change` replayed every three days
+  from each topic's position, the tagged links added to and removed from Wikipedias kept with
+  a yes/no bot mark, user pages counted, caps per run and per month, each window written once
+  with its coverage; a launchd schedule kept with the maintainer's notes.
+- The fresh blind hand check (`handcheck.draw_cells`, `score_fresh`, `scripts/s4_handcheck.py`):
+  40 removals not in the first 100, drawn from fixed (pool, type) cells with a seed chosen
+  before the draw, after the removal rules were frozen; scored by type, by pool and weighted by
+  the population's cells.
+- Time to removal with links still present censored (`survival.py`, Kaplan-Meier), and the
+  numbers carried into the card (`scripts/s4_numbers.py`).
+- `Client.stream` takes extra headers (EventStreams' `Last-Event-ID`).
+- `NOTICE` and `.zenodo.json`.
+
+### Changed
+- Public tables: no revision ids and no time finer than a UTC day (`added_on`, `removed_on`,
+  `last_edit_on`); rows on project pages (namespaces 4 and 5), like user pages, are counted,
+  never listed, and so are tagged URLs that point at either.
+- `tag_stripped` is described as what it is: the link stayed and only the tag went, which by
+  itself says nothing about whether anyone checked the source.
+- The views note names the three classification changes inside the window (15 March 2025,
+  20 June 2026, 26 October 2026) and says that the views are the article's, not the link's.
+- The English series is given for articles and other pages apart; the filter's coverage reads
+  67 to 79% a month in the second half of 2025 and 84 to 99.5% from July 2026.
+
+### Fixed
+- The stream's hourly canary events no longer show as gaps.
+
+### Earlier in this cycle
 - The history of every tagged article link (`linkhistory.py`): the revision that added it and,
   for a gone link, the revision that removed it and how, found page by page by one revision
   list and one k-ary search shared by the page's links, the texts read in memory only. A call

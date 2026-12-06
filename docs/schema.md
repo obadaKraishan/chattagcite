@@ -1,7 +1,8 @@
 # Schema
 
-Status: the tables below are built and validated; nothing is released yet. Names may still
-change before release 0.1.0.
+Status: the tables below are the internal tables, built and validated. Release 0.1.0
+publishes six of them in a public form (see "The public tables" at the end): no revision id,
+no time finer than a UTC day, and no row on a user or project page.
 
 > A tracking tag shows that a link passed through a chatbot's interface. It does not show who
 > added the link, or that any text was written by AI.
@@ -230,8 +231,37 @@ Key: (`snapshot`, `wiki`).
 log, whose query strings can hold page ids of user pages, stays on the machine that made the
 requests.
 
+## The public tables (from 0.1.0)
+
+`python -m chattagcite.release build --version X.Y.Z` writes the public form of six tables
+(`links`, `link_snapshots`, `counts`, `enwiki_filter_additions`, `regimes`, `edition_rules`);
+`snapshots` stays internal. The internal tables keep the revision ids for the jobs.
+
+- **No revision id and no time finer than a UTC day** in the link tables: `links` drops
+  `added_rev_id` and `removed_rev_id`, and `added_at` and `removed_at` become `added_on` and
+  `removed_on` (dates); `enwiki_filter_additions` drops `rev_id` and `removed_rev_id`, and
+  `timestamp` and `removed_at` become `added_on` and `removed_on`. `edition_rules.last_edit`
+  becomes `last_edit_on`. Two rows of `enwiki_filter_additions` can now be equal: the same link
+  added to the same page twice on one day.
+- **User and project pages counted, never listed.** Rows on pages in namespaces 2 and 3 (user
+  pages) and 4 and 5 (project pages, some of whose subpages are named after an account) are left
+  out of the link tables, and so are tagged URLs whose target is a page in those namespaces
+  (a wiki whose names are not known counts as one: the check fails closed). `counts` keeps every
+  namespace, since it lists no page, and the card gives the rows left out.
+- `release check` fails on a column whose name holds a revision id or a person, on a time or
+  timestamp column, on text that holds a time finer than a day, and on any row in namespaces
+  2 to 5; it also checks every file against the manifest and regenerates every CSV copy from
+  its Parquet file.
+
 ## Files at release
 
-Parquet and CSV (UTF-8) for each table, a data card, this schema and the method. The data are
-released under CC0 1.0; a citation is requested (see `CITATION.cff`), not required. No wikitext
-ships.
+On Hugging Face: `README.md` (the data card), `00_start_here.csv` (the `links` table for
+articles, with the article's address) and `00_start_here.xlsx` (with Read me, Start here and
+Fields sheets), `fields.csv` (every column), `codebook.csv` (every code), `LICENSES.md`,
+`CITATION.cff`, `manifest.json` (every file's rows, bytes and SHA-256), the cover, `data/` (one
+Parquet file per table, the main format and the viewer's configurations) and `csv/` (a gzipped
+CSV copy of each). In the CSV files yes and no are 1 and 0, dates are YYYY-MM-DD and an empty
+cell has no value; the same rows give the same bytes. On Kaggle: one plain CSV file per table,
+the start-here files first, `fields.csv`, `codebook.csv` and `LICENSES.md`; no data card file and
+no cover file. The data are released under CC0 1.0; a citation is requested (see
+`CITATION.cff`), not required. No wikitext ships.

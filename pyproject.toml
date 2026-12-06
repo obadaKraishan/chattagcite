@@ -54,6 +54,7 @@ include = [
     "/LICENSE",
     "/CHANGELOG.md",
     "/CITATION.cff",
+    "/NOTICE",
 ]
 
 [tool.ruff]

@@ -1,0 +1,17 @@
+ChatTagCite
+Copyright 2026 Obada Kraishan
+
+The ChatTagCite software (everything under src/, scripts/ and tests/) is licensed under the
+Apache License, Version 2.0 (see LICENSE).
+
+The cover in assets/ is drawn from the dataset's own links (CC0 1.0) by
+src/chattagcite/cover.py. Its type is Inter 4.1 by Rasmus Andersson
+(https://github.com/rsms/inter), under the SIL Open Font License 1.1, taken from its official
+release (https://github.com/rsms/inter/releases/tag/v4.1, Inter-4.1.zip, SHA-256
+9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e). The font files are not in
+this repository.
+
+No Wikipedia text and no data table is in this repository.
+
+Wikipedia and Wikimedia are trademarks of the Wikimedia Foundation. ChatTagCite is an
+independent project and is not endorsed by or affiliated with the Wikimedia Foundation.
