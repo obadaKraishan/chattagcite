@@ -334,7 +334,7 @@ def removed_means(km: dict[str, Any]) -> str:
         f"{_r(100 * st['1']['share'])}% of the links removed within a day "
         f"({_n(st['1']['tag_stripped'])} of {_n(st['1']['removed'])}), "
         f"{_r(100 * st['7']['share'])}% within a week and {_r(100 * st['30']['share'])}% within "
-        "30 days; the rest left with their citation, most of them in reverts "
+        "30 days; the rest left together with their citation, most of them in reverts "
         f"({_r(100 * reverts / total30) if total30 else 0}% of the links removed within 30 days)."
     )
 

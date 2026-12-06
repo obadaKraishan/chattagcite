@@ -373,8 +373,8 @@ query strings can hold page ids of user pages; the repository keeps a daily summ
   53% within 30 days. Here a link is removed when it left the page, with its citation or with
   only its tag stripped (PrimeBOT's approved monthly run strips every `utm_` parameter on
   English Wikipedia): stripped tags are 26% of the links removed within a day (1,109 of
-  4,274), 27% within a week and 28% within 30 days; the rest left with their citation, most
-  in reverts (46% of the links removed within 30 days). Links that reach a snapshot live
+  4,274), 27% within a week and 28% within 30 days; the rest left together with their
+  citation, most in reverts (46% of the links removed within 30 days). Links that reach a snapshot live
   longer by selection: a median of 123 days
   from adding to removal.
 - **The filter route's reach.** Of 3,592 English article links that the history dated in the
