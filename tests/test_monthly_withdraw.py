@@ -301,3 +301,102 @@ def test_nothing_is_written_over(root: Path) -> None:
     with pytest.raises(FileExistsError):
         monthly.move_aside("0.1.1", "X")
     assert there.read_text() == "older"
+
+
+# -- a pack is never another month's -----------------------------------------------------------
+
+
+def february(monkeypatch: pytest.MonkeyPatch) -> tuple[int, str, list[str]]:
+    at(monkeypatch, 2027, 2, 4, 9)
+    return night(FEB)
+
+
+def test_the_release_step_names_the_run_and_the_facts_keep_it(root: Path) -> None:
+    argv = monthly.steps(JAN, "i.json", "S", "0.1.1", "E")[-1].argv
+    assert argv[argv.index("--run") + 1] == JAN
+    pack = january()
+    facts = json.loads(release.facts_path(pack).read_text())
+    assert facts["run"] == JAN
+    # beside the pack only: what is published does not change
+    assert "run" not in json.loads((pack / "manifest.json").read_text())
+    assert not [name for name, data in files(pack).items() if JAN.encode() in data]
+
+
+def test_januarys_pack_met_by_february_is_refused_with_the_command(
+    root: Path, monkeypatch, capsys
+) -> None:
+    pack = january()
+    old = files(root / "data/release")
+    capsys.readouterr()
+    assert delivered("2027-02-04") == 1  # February is not held
+    code, stopped, ran = february(monkeypatch)
+    assert (code, stopped) == (2, "release") and ran == monthly.step_names()
+    said = capsys.readouterr().out
+    assert (
+        f"PROBLEM the pack of 0.1.1 was built for the run {JAN}, not for {FEB}. Its pull request "
+        "#7 was not merged: take it back with python -m chattagcite.monthly withdraw "
+        "--version 0.1.1 --pr 7 --reason TEXT\n"
+    ) in said
+    assert "checking it" not in said and "checks: all passed" not in said
+    assert files(root / "data/release") == old  # nothing was built, moved or changed
+    # the command as the message gives it, then the next night builds February's own pack
+    assert monthly.main(["withdraw", *said.split("monthly withdraw ")[1].split()]) == 0
+    assert f"next: the month of {JAN} is over" in capsys.readouterr().out
+    assert night(FEB) == (0, "", ["release"])
+    assert json.loads(release.facts_path(pack).read_text())["run"] == FEB
+    assert delivered("2027-02-05") == 1
+    monthly.record_delivery("0.1.1", FEB, 8)
+    assert delivered("2027-02-05") == 0
+    assert "0.1.1 (draft pull request #8)" in capsys.readouterr().out
+
+
+def test_a_pack_that_was_never_delivered_is_refused_with_its_files(
+    root: Path, monkeypatch, capsys
+) -> None:
+    record(FIRST)
+    assert night(JAN)[0] == 0  # built, but its delivery failed every night: no line for it
+    capsys.readouterr()
+    assert february(monkeypatch)[:2] == (2, "release")
+    said = capsys.readouterr().out
+    assert f"was built for the run {JAN}, not for {FEB}. The record holds no draft of it" in said
+    assert "move 0.1.1, 0.1.1.facts.json and, if they are there, 0.1.1.usage.json" in said
+    assert "monthly withdraw" not in said  # which would refuse it
+    assert withdraw() == 2
+
+
+def test_the_same_months_pack_is_checked_and_not_built_again(root: Path, capsys) -> None:
+    pack = january()
+    old = files(pack)
+    capsys.readouterr()
+    args = ["build", "--version", "0.1.1", "--final", "--repo-public"]
+    assert release.main([*args, "--run", JAN]) == 0
+    said = capsys.readouterr().out
+    assert "0.1.1 is built already: checking it" in said and "checks: all passed" in said
+    assert release.main(args) == 0  # by hand, no run named: checked, as before
+    assert files(pack) == old
+
+
+def test_a_pack_whose_facts_name_no_run_is_only_checked(root: Path, capsys) -> None:
+    record(FIRST)
+    args = ["build", "--version", "0.1.0", "--final", "--repo-public"]
+    assert release.main(args) == 0  # built by hand, as 0.1.0 was
+    assert "run" not in json.loads(Path("data/release/0.1.0.facts.json").read_text())
+    capsys.readouterr()
+    assert release.main([*args, "--run", JAN]) == 0
+    assert "0.1.0 is built already: checking it" in capsys.readouterr().out
+
+
+def test_the_kaggle_folder_is_built_through_links(root: Path, tmp_path: Path, capsys) -> None:
+    """Another folder can link to a pack and to its facts, and have the Kaggle folder built
+    there: it needs no run, and nothing is written beside the pack."""
+    pack = january().resolve()
+    before = files(root / "data/release")
+    place = tmp_path / "elsewhere"
+    place.mkdir()
+    (place / "0.1.1").symlink_to(pack)
+    (place / "0.1.1.facts.json").symlink_to(release.facts_path(pack))
+    assert release.main(["kaggle", "--version", "0.1.1", "--out", str(place)]) == 0
+    folder = place / "0.1.1-kaggle"
+    assert release.kaggle_check(folder) == []
+    assert files(folder) == files(pack.parent / "0.1.1-kaggle")
+    assert files(root / "data/release") == before

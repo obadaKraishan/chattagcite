@@ -20,7 +20,9 @@ into ``data/release/superseded/``, puts the month's steps back to "to do" from `
 (by default the last tables, so everything is built again from what is stored) and adds a line
 ``"state": "withdrawn"`` to the record, in that order: until that last line is written the month
 stays held, and a withdrawal that stopped in the middle can be run again. ``delivered`` then lets
-the month run again, and a later delivery counts again.
+the month run again, and a later delivery counts again. A pack is never sent for another month:
+the release step names the run, the pack's facts keep it, and a pack built for another run stops
+the step with the ``withdraw`` command in its message.
 
 **When.** The run is the 1st of the current month (UTC). The month's work starts once every
 edition of the last snapshot has its ``externallinks`` job of that run done, and English its
@@ -294,6 +296,8 @@ def steps(
                 version,
                 "--final",
                 "--repo-public",
+                "--run",
+                run,
                 *(("--doi", doi) if doi else ()),
             ),
             "no request; release check included",
@@ -390,6 +394,11 @@ def last_entry(version: str, path: Path | None = None) -> dict[str, Any] | None:
 
     entries = [e for e in read_manifest(path or DELIVERIES) if e.get("version") == version]
     return entries[-1] if entries else None
+
+
+def withdraw_words(version: str, pr: int) -> str:
+    """The command that takes a delivery back, as the job's messages give it."""
+    return f"python -m chattagcite.monthly withdraw --version {version} --pr {pr} --reason TEXT"
 
 
 def step_names() -> list[str]:
