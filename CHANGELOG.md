@@ -16,8 +16,17 @@ All notable changes to ChatTagCite are listed here. The format follows
   the history, with the groups read again.
 - Each month's run keeps each cap's use against the cap (the month and its busiest night)
   beside the pack, for its draft pull request, so a cap is raised before it binds.
+- `python -m chattagcite.monthly withdraw --version X.Y.Z --pr N --reason TEXT` takes back a
+  monthly version whose draft pull request was closed without a merge: its files move into
+  `data/release/superseded/`, the month's steps are put back to do (from the last tables on, or
+  from `--from-step`), and the record gets a line `"state": "withdrawn"`. The month can then run
+  again. It sends no request and refuses anything but the job's own last draft of that version.
+- `release build --run YYYYMMDD` keeps the monthly run in the pack's facts, and refuses a pack
+  built already for another run; the monthly job names its run.
 
 ### Changed (for 0.1.1)
+- The line that ends a night whose month is held by a draft pull request says how to take the
+  draft back if it was closed without a merge.
 - The card, the method and the schema say what is read about removing edits: the summary (a
   yes or no on reverts) and, from 0.1.1, the user (a yes, no or unknown on bots), each asked for
   by revision id and read in memory only.

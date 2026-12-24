@@ -799,8 +799,10 @@ def build(
     draft: bool = True,
     repo_public: bool = False,
     doi: str | None = None,
+    run: str = "",
 ) -> dict[str, Any]:
-    """Write the pack into ``out`` (which must not exist) and return its manifest."""
+    """Write the pack into ``out`` (which must not exist) and return its manifest. ``run`` is
+    the monthly run it is built for; it is kept in the facts beside the pack, not in the pack."""
     if out.exists():
         raise FileExistsError(f"{out} exists; a pack is built once. Move it aside first.")
     out.mkdir(parents=True)
@@ -836,6 +838,7 @@ def build(
         "repo_public": repo_public,
         "doi": doi,
         "built_on": when.isoformat(),
+        **({"run": run} if run else {}),
     }
     w.put(START_XLSX, workbook_bytes(start, readme_lines(facts), when))
     w.put(FIELDS_CSV, fields_bytes())
@@ -863,6 +866,29 @@ def build(
 def facts_path(pack: Path) -> Path:
     """The card's facts, kept beside the pack (not in it: they are not a release file)."""
     return pack.parent / f"{pack.name}.facts.json"
+
+
+def other_run(pack: Path, run: str) -> str:
+    """Why this pack, built already, is not the one of the month ``run``, or "". A version closed
+    without a merge leaves its pack under the name the next month's version takes: it must never
+    be sent as that month's. A pack whose facts name no run (0.1.0) is not judged here."""
+    from chattagcite import monthly
+
+    built_for = json.loads(facts_path(pack).read_text(encoding="utf-8")).get("run")
+    if not run or not built_for or built_for == run:
+        return ""
+    why = f"the pack of {pack.name} was built for the run {built_for}, not for {run}. "
+    e = monthly.last_entry(pack.name, pack.parent / monthly.DELIVERIES.name)
+    if e and e.get("state") == monthly.DRAFT:
+        return (
+            f"{why}Its pull request #{e['pr']} was not merged: take it back with "
+            f"{monthly.withdraw_words(pack.name, e['pr'])}"
+        )
+    return (
+        f"{why}The record holds no draft of it to withdraw: move {pack.name}, "
+        f"{facts_path(pack).name} and, if they are there, {pack.name}.usage.json and "
+        f"{pack.name}-kaggle from {pack.parent} into {pack.parent / 'superseded'} by hand."
+    )
 
 
 def write_card(pack: Path, facts: dict[str, Any]) -> str:
@@ -1133,6 +1159,12 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--final", action="store_true", help="no DRAFT mark")
     b.add_argument("--repo-public", action="store_true")
     b.add_argument("--doi")
+    b.add_argument(
+        "--run",
+        default="",
+        help="the monthly run it is built for, YYYYMMDD: kept in its facts, and a pack built "
+        "already for another run is refused",
+    )
     c = sub.add_parser("check")
     c.add_argument("--version", required=True)
     c.add_argument("--out", type=Path, default=Path("data/release"))
@@ -1149,7 +1181,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     pack = args.out / args.version
     if args.cmd == "build" and pack.exists() and facts_path(pack).exists():
-        # built already (a job stopped after the build and before it was recorded): check it
+        # built already (a job stopped after the build and before it was recorded): check it,
+        # unless it is another month's
+        why = other_run(pack, args.run)
+        if why:
+            print(f"PROBLEM {why}")
+            return 1
         print(f"{pack.name} is built already: checking it")
         args.cmd = "check"
     if args.cmd == "build":
@@ -1183,6 +1220,7 @@ def main(argv: list[str] | None = None) -> int:
             draft=not args.final,
             repo_public=args.repo_public,
             doi=args.doi,
+            run=args.run,
         )
         facts_path(part).rename(facts_path(pack))
         part.rename(pack)
