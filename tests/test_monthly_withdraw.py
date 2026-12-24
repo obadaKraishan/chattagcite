@@ -173,8 +173,13 @@ def test_a_withdrawal_from_start_to_end(root: Path, monkeypatch, capsys) -> None
     old = files(pack)
     old_facts = release.facts_path(pack).read_bytes()
     first_lines = monthly.DELIVERIES.read_bytes()
-    assert delivered("2027-01-05") == 0  # the guard: the draft holds the month
     capsys.readouterr()
+    assert delivered("2027-01-05") == 0  # the guard: the draft holds the month
+    assert capsys.readouterr().out == (
+        f"the run {JAN} is already in 0.1.1 (draft pull request #7): nothing to do; if #7 was "
+        "closed without a merge, take it back with python -m chattagcite.monthly withdraw "
+        "--version 0.1.1 --pr 7 --reason TEXT\n"
+    )
 
     assert withdraw() == 0
     said = capsys.readouterr().out
@@ -245,6 +250,13 @@ def test_what_comes_next_depends_on_the_day() -> None:
     late = says(date(2027, 1, 12))
     assert "after it, the next month's run builds 0.1.1 and carries this month too" in late
     assert says(date(2027, 2, 3)).startswith(f"the month of {JAN} is over; the next monthly run")
+
+
+def test_the_guards_line_for_a_published_version_names_no_command(root: Path, capsys) -> None:
+    record(FIRST)
+    assert delivered("2026-12-12") == 0
+    line = "the run 20261201 is already in 0.1.0 (published): nothing to do\n"
+    assert capsys.readouterr().out == line
 
 
 # -- a stop in the middle ----------------------------------------------------------------------

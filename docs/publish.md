@@ -61,6 +61,31 @@ month.
 5. After the merge: the viewer shows the six configurations, and a session renews the Kaggle copy
    (one plain CSV per table) and checks it signed out.
 
+## When a monthly pull request is closed without a merge
+The job's record (`data/release/deliveries.jsonl`) counts a month as delivered once its draft
+pull request is open, and the job does not ask later whether it was merged. So a version that
+should not be published is taken back in two steps:
+
+1. Close the pull request on the dataset's page. While it is open, the job stops at
+   'open pull request'.
+2. Withdraw it, from the repository's folder (no request is sent):
+
+   ```bash
+   .venv/bin/python -m chattagcite.monthly withdraw --version 0.1.1 --pr 7 --reason "why"
+   ```
+
+The version's files move into `data/release/superseded/` (nothing is deleted), the month's last
+steps are put back to do, and the record gets a line that says so. If the cause lies in an earlier
+step, `--from-step NAME` goes back to that one. The next night then builds the version again and
+opens a new draft, until the 12th; after that, the next month's version carries the month. It
+builds with the code and the data as they are that night, so the cause is fixed first.
+
+Use it only for a pull request that was closed without a merge: the pack of a merged version must
+stay where it is. The command refuses a published version, another pull request's number, a
+version withdrawn already and one that a later version follows. If a month's pack is still there
+when the next month is built under the same version, the release step refuses it, so it is never
+sent as the new month's.
+
 ## The stream job
 A second scheduled job checks every night at 01:47 US Central time whether the store of
 EventStreams `page-links-change` is three days behind, and if so replays it from each topic's

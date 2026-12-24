@@ -668,7 +668,13 @@ def main(argv: list[str] | None = None) -> int:
         if e.get("pr"):
             how += f" #{e['pr']}"
         nothing = "nothing would run" if args.dry_run else "nothing to do"
-        print(f"the run {run_of(today)} is already in {e.get('version')} ({how}): {nothing}")
+        line = f"the run {run_of(today)} is already in {e.get('version')} ({how}): {nothing}"
+        if e.get("state") == DRAFT and e.get(
+            "pr"
+        ):  # one line still: the job writes it to its log as it is
+            command = withdraw_words(e.get("version"), e["pr"])
+            line += f"; if #{e['pr']} was closed without a merge, take it back with {command}"
+        print(line)
         return 0
     if args.cmd == "record-delivery":
         print(json.dumps(record_delivery(args.version, run_of(today), args.pr)))
